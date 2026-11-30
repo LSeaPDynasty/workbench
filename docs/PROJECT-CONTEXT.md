@@ -1,5 +1,13 @@
 # 项目上下文与交接入口
 
+## JSON 工具 1.0.0（2026-11-30）
+
+新增独立插件 `json-tools`，名称“JSON 工具”，首期提供 JSON 对比，后续 JSON 功能在同一插件扩展。无需后台、新权限或主体升级。对象字段递归忽略顺序，双向核对字段、类型与值；数组按索引比较。精确比较十进制数字，拒绝重复字段，支持差异路径与分页，输入仅在内存中使用。核心 TypeScript 源码位于 `plugin-sources/json-tools/compare.ts`，已纳入根 TypeScript strict 检查，构建生成插件内 `compare.js`。详见 [JSON 工具说明](JSON-TOOLS-PLUGIN.md)。
+
+验证：同步远端后 68 项测试、类型检查、插件打包与 Vite 构建通过；包含比较规则、精度、恶意字段名、错误输入、输出上限，以及注册表安装/升级/重启/卸载和隔离测试数据保留。浏览器检查空态、忽略字段顺序、内容/字段差异、Ctrl+Enter 与错误输入提示；Windows 使用缓存的 Electron 43.3.0 通过沙箱、同源 CSP 与自定义协议 Worker 加载烟测。项目 Electron 40 的本机依赖缺失，未声称通过该版本实机烟测；完整主题/缩放及正式宿主内手动安装升级卸载仍待验收。烟测入口为 `tests/json-tools-electron-smoke.cjs`，使用 Electron 直接运行。
+
+发布：`json-tools-1.0.0.wbplugin` 已独立上传至 [v0.5.7 Release](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.5.7)，显示名称“JSON 工具”。已使用主体实际目录过滤逻辑确认可识别，GitHub 附件大小 19493 字节，SHA-256 `a80ad807e51ba9061b4564078ba63f22975ffec033ea58780ac6363fba88f138` 与本地产物一致。其他 Release 附件保持不变，主体版本不变。源码提交 `21203fd`。
+
 更新日期：2026-11-14。新对话先读根目录 `AGENTS.md`，再读本文和对应功能协议。本文记录当前源码与发布状态；版本、远程分支和发布附件需在操作前重新核实。
 
 ## 项目与约束
