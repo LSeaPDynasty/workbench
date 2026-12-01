@@ -1,13 +1,31 @@
 const $ = id => document.getElementById(id);
 let worker, sequence = 0, timer, rows = [], page = 0;
+const buffers = {left: new JSONToolsInput.InputBuffer(), right: new JSONToolsInput.InputBuffer()};
+let dirty = true;
 const PAGE = 50;
 const labels = {'left-only':'仅左侧存在','right-only':'仅右侧存在',type:'类型不同',value:'内容不同'};
 function node(tag, text) { const el = document.createElement(tag); el.textContent = text; return el; }
 function cancel() { sequence++; clearTimeout(timer); worker?.terminate(); worker = undefined; $('compare').disabled = false; }
 function invalidate() {
-  cancel(); rows = []; page = 0; $('status').className = ''; $('status').textContent = '等待对比'; $('summary').textContent = '';
+  $('error').hidden = true;
+  if (dirty && !worker) return;
+  dirty = true; cancel(); rows = []; page = 0; $('status').className = ''; $('status').textContent = '等待对比'; $('summary').textContent = '';
   $('error').hidden = true; $('result').replaceChildren(node('p','内容已更改，请重新对比')); $('pagination').hidden = true;
-  for (const side of ['left','right']) $(side+'-size').textContent = $(side).value.length.toLocaleString() + ' 字符';
+}
+function updateSide(side, render = true) {
+  const buffer = buffers[side], editor = $(side);
+  if (render) editor.value = buffer.preview;
+  editor.readOnly = buffer.large;
+  $(side+'-size').textContent = buffer.value.length.toLocaleString() + ' 字符';
+  $(side+'-hint').hidden = !buffer.large;
+}
+function insert(side, text) {
+  try {
+    const editor = $(side), start = editor.selectionStart;
+    buffers[side].insert(text, start, editor.selectionEnd);
+    invalidate(); updateSide(side); $('error').hidden = true;
+    if (!buffers[side].large) editor.setSelectionRange(start + text.length, start + text.length);
+  } catch (error) { $('error').textContent = error.message; $('error').hidden = false; }
 }
 function render() {
   const table = document.createElement('table'), head = document.createElement('thead'), title = document.createElement('tr');
@@ -23,6 +41,7 @@ function render() {
 }
 function fail(message) { cancel(); $('status').textContent = '无法对比'; $('error').textContent = message; $('error').hidden = false; $('result').replaceChildren(); }
 $('compare').onclick = () => {
+  dirty = false;
   cancel(); const id = sequence; rows = []; page = 0; $('summary').textContent = ''; $('pagination').hidden = true; $('error').hidden = true;
   $('status').className = ''; $('status').textContent = '正在对比…'; $('result').replaceChildren(); $('compare').disabled = true;
   try {
@@ -37,11 +56,21 @@ $('compare').onclick = () => {
     };
     worker.onerror = () => fail('对比进程出错，请缩小内容后重试');
     timer = setTimeout(() => fail('对比超时，请缩小内容后重试'), 15000);
-    worker.postMessage({id,left:$('left').value,right:$('right').value});
+    worker.postMessage({id,left:buffers.left.value,right:buffers.right.value});
   } catch { fail('无法启动对比进程，请重新打开插件'); }
 };
-for (const side of ['left','right']) $(side).oninput = invalidate;
-$('swap').onclick = () => { const left = $('left').value; $('left').value = $('right').value; $('right').value = left; invalidate(); };
+for (const side of ['left','right']) {
+  $(side).oninput = () => { buffers[side].set($(side).value); invalidate(); updateSide(side, buffers[side].large); };
+  $(side).onpaste = event => {
+    const text = event.clipboardData.getData('text/plain'), editor = $(side);
+    if (!buffers[side].large && buffers[side].value.length - (editor.selectionEnd - editor.selectionStart) + text.length <= JSONToolsInput.INLINE_LIMIT) return;
+    event.preventDefault(); insert(side, text);
+  };
+  $(side).ondragover = event => event.preventDefault();
+  $(side).ondrop = event => { event.preventDefault(); insert(side, event.dataTransfer.getData('text/plain')); };
+  $(side+'-clear').onclick = () => { buffers[side].set(''); invalidate(); updateSide(side); $(side).focus(); };
+}
+$('swap').onclick = () => { const left = buffers.left.value; buffers.left.set(buffers.right.value); buffers.right.set(left); invalidate(); updateSide('left'); updateSide('right'); };
 $('prev').onclick = () => { page--; render(); }; $('next').onclick = () => { page++; render(); };
 document.addEventListener('keydown', event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); $('compare').click(); } });
 window.addEventListener('pagehide', cancel);

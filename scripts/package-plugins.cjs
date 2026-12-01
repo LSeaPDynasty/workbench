@@ -1,6 +1,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {validatePackage}=require('../electron/plugin-registry.cjs');
 const root=path.resolve(__dirname,'..');
+require('esbuild').buildSync({entryPoints:[path.join(root,'plugin-sources/json-tools/input.ts')],outfile:path.join(root,'plugins/json-tools/input.js'),bundle:true,platform:'browser',format:'iife',globalName:'JSONToolsInput',target:'es2022'});
 require('esbuild').buildSync({entryPoints:[path.join(root,'plugin-sources/json-tools/compare.ts')],outfile:path.join(root,'plugins/json-tools/compare.js'),bundle:true,platform:'browser',format:'iife',globalName:'JSONToolsCore',target:'es2022'});
 require('esbuild').buildSync({entryPoints:[path.join(root,'plugins/database/drivers.cjs')],outfile:path.join(root,'plugins/database/backend/drivers.cjs'),bundle:true,platform:'node',format:'cjs',minify:true,legalComments:'eof'});
 fs.mkdirSync(path.join(root,'bundled-plugins'),{recursive:true});fs.mkdirSync(path.join(root,'plugin-packages'),{recursive:true});

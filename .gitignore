@@ -1,5 +1,6 @@
 node_modules/
 plugins/json-tools/compare.js
+plugins/json-tools/input.js
 plugin-packages/json-tools-*.wbplugin
 plugins/database/backend/drivers.cjs
 plugin-packages/database-workbench-*.wbplugin
