@@ -1,5 +1,11 @@
 # 项目上下文与交接入口
 
+## JSON 工具 1.0.2 输入上限（2026-12-01）
+
+每侧上限提高至 20 Mi 个 UTF-16 字符（20,971,520），输入缓冲与比较器通过共享常量保持一致，HTML maxlength 同步更新；大文本仍仅预览前 8,000 字符，使用全文比较。原有 64 层/50000 个值/15 秒超时保护不变。71 项测试、TypeScript strict 检查和 Windows Electron 43.3.0 沙箱 Worker 烟测通过；新增恰好 20 Mi 字符全文一致、尾部差异及超限保留原文验证。正式宿主手动和完整性能验收的待办沿用前述记录。
+
+已独立上传 `json-tools-1.0.2.wbplugin` 至正式 [v0.5.7 Release](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.5.7)。目录识别 1.0.2，实际下载与本地逐字节一致；SHA-256 `b6327edb4e2207f60008e6d7f5624dd085148a66cfe26b8b7558d15745e834db`。其他插件附件保留，主体不升级。
+
 ## JSON 工具 1.0.1 长文本输入修复（2026-12-01）
 
 发布状态：源码 `fa630af` 已推送 main，1.0.1 已独立上传至正式 [v0.5.7 Release](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.5.7)。目录已识别 1.0.1，并确认可从 1.0.0 发现更新；实际下载与本地逐字节相同，SHA-256 `4e016aad5339c0a3852dfc85a55ad82ac1f639f851e37955629cfd3385e5c570`。保留原有其他附件，不升级主体。

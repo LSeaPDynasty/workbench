@@ -1,6 +1,7 @@
+import { MAX_INPUT } from './input';
 type Node = { type: 'object'; value: Map<string, Node> } | { type: 'array'; value: Node[] } | { type: 'number'; value: string; canonical: string } | { type: 'string'; value: string } | { type: 'boolean'; value: boolean } | { type: 'null' };
 export type Difference = { path: string; kind: 'left-only' | 'right-only' | 'type' | 'value'; left: string; right: string };
-const LIMIT = 1024 * 1024;
+const LIMIT = MAX_INPUT;
 function canonicalNumber(raw: string): string {
   const [coefficient, exponent = '0'] = raw.toLowerCase().split('e');
   const negative = coefficient.startsWith('-');
@@ -13,7 +14,7 @@ function canonicalNumber(raw: string): string {
   return (negative ? '-' : '') + digits + 'e' + power;
 }
 function parse(source: string): Node {
-  if (typeof source !== 'string' || source.length > LIMIT) throw Error('每侧最多输入 1 Mi 个字符');
+  if (typeof source !== 'string' || source.length > LIMIT) throw Error('每侧最多输入 20 Mi 个字符');
   if (!source.trim()) throw Error('请输入 JSON');
   try { JSON.parse(source); } catch { throw Error('JSON 格式无效，请检查引号、逗号和括号'); }
   let index = 0, count = 0;

@@ -9,7 +9,7 @@ fs.writeFileSync(preload,"require('electron').contextBridge.exposeInMainWorld('s
 let window;
 const timeout=setTimeout(()=>{console.error('JSON Worker smoke timed out');app.exit(1);},15000);
 app.whenReady().then(async()=>{
- const pack=JSON.parse(fs.readFileSync(path.join(__dirname,'../plugin-packages/json-tools-1.0.1.wbplugin'),'utf8'));
+ const pack=JSON.parse(fs.readFileSync(path.join(__dirname,'../plugin-packages/json-tools-1.0.2.wbplugin'),'utf8'));
  const isolated=session.fromPartition('json-smoke');
  const csp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
  const files={...pack.files,'smoke.html':'<script src="smoke.js"></script>','smoke.js':`const worker=new Worker('worker.js');let step=0;worker.onerror=()=>window.smoke.done(false);worker.onmessage=event=>{if(step++===0){if(!event.data.result?.equal)return window.smoke.done(false);worker.postMessage({id:2,left:'{"a":1}',right:'{"a":2}'});}else{window.smoke.done(event.data.result?.differences[0]?.path==='$["a"]');worker.terminate();}};worker.postMessage({id:1,left:'{"a":1,"b":2}',right:'{"b":2,"a":1}'});`};
