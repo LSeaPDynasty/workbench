@@ -3,7 +3,8 @@
 /* MC 汉化插件前端：所有数据与操作都走工作台后台，页面本身不发网络请求。 */
 
 const core=window.workbench;
-const call=(method,...args)=>core.backend.request(method,args);
+const runtime=PluginRuntime.createClient(core);
+const call=(method,...args)=>runtime.request(method,args);
 
 const $=id=>document.getElementById(id);
 const val=id=>{const node=$(id);return node&&typeof node.value==='string'?node.value:'';};
@@ -1044,7 +1045,7 @@ async function startTheme(){
   try{
     if(core&&typeof core.onTheme==='function')core.onTheme(applyTheme);
     if(core&&typeof core.initial==='function'){
-      const info=await core.initial();
+      const info=await runtime.ready();
       if(info&&info.theme)applyTheme(info.theme);
     }
   }catch(error){

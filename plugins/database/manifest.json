@@ -1,1 +1,21 @@
-{"id":"database-workbench","name":"数据库","version":"1.0.0","apiVersion":1,"entry":"index.html","backend":"backend/index.cjs","permissions":["native.backend"]}
+{
+  "id": "database-workbench",
+  "name": "数据库",
+  "version": "1.1.0",
+  "apiVersion": 2,
+  "entry": "index.html",
+  "backend": "backend/index.cjs",
+  "permissions": [
+    "native.backend"
+  ],
+  "requirements": {
+    "minHost": "0.6.0",
+    "capabilities": [
+      "backend.request",
+      "backend.governance"
+    ],
+    "capabilityVersions": {
+      "backend.governance": 1
+    }
+  }
+}

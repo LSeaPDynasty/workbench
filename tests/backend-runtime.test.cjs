@@ -17,7 +17,7 @@ test('generic runtime installs unrelated native plugin, isolates identity, updat
 });
 test('Git backend migrates only its own legacy data and lives entirely in installed plugin package',async()=>{
  const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-native-git-'));const reg=new Registry(path.join(base,'packages'));await reg.init();
- const pack=JSON.parse(await fs.readFile(path.join(__dirname,'../plugin-packages/git-workbench-2.0.0.wbplugin'),'utf8'));await reg.install(pack);
+ const pack=JSON.parse(await fs.readFile(path.join(__dirname,'../plugin-packages/git-workbench-2.1.0.wbplugin'),'utf8'));await reg.install(pack);
  const legacy={accounts:[{id:'account',owner:'git-workbench',name:'账号',provider:'github',server:'https://github.com',auth:'system',githubLogin:'octocat'},{id:'private',owner:'other-plugin',name:'private',provider:'github',auth:'system'}],repos:[]};await fs.writeFile(path.join(base,'git-v1.json'),JSON.stringify(legacy));
  const manager=new BackendManager({registry:reg,dataDir:path.join(base,'plugin-data'),fork:nodeFork,host:async()=>{throw Error('未授权');}});
  try{const accounts=await manager.request('git-workbench','accounts.list',[]);assert.equal(accounts.length,1);assert.equal(accounts[0].name,'账号');assert.equal((await manager.request('git-workbench','repos.list',[])).length,0);assert.equal((JSON.parse(await fs.readFile(path.join(base,'git-v1.json'),'utf8'))).accounts.length,2);}

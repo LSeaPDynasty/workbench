@@ -1,4 +1,5 @@
-const $=id=>document.getElementById(id),call=(method,...args)=>window.workbench.backend.request(method,args);
+const runtime=PluginRuntime.createClient(window.workbench);
+const $=id=>document.getElementById(id),call=(method,...args)=>runtime.request(method,args);
 let connections=[],active=null,editing=null,objects=[],selected='',offset=0,cursor='0',tab='data',busy=false,epoch=0;
 window.workbench.onTheme(theme=>document.documentElement.dataset.theme=theme);
 function element(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
@@ -26,7 +27,7 @@ $('prev').onclick=()=>task(async()=>{offset=Math.max(0,offset-100);await loadDat
 $('run').onclick=()=>task(async()=>{if(!await confirmAction('执行当前 SQL？语句可能修改数据库内容。'))return;const start=performance.now(),data=await call('sql',active.id,$('sql').value);offset=0;table(data);$('result-info').textContent=data.rows.length+' 行 · '+Math.round(performance.now()-start)+' 毫秒'+(data.truncated?' · 已截断到 500 行':'');});$('sql').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();$('run').click();}};
 $('save-value').onclick=()=>task(async()=>{const key=selected||$('key-name').textContent;if(!key)throw Error('请先选择键');if(!await confirmAction('保存键“'+key+'”的值和有效期？'))return;await call('set',active.id,key,$('value').value,Number($('ttl').value));await loadData();});
 $('delete-key').onclick=()=>task(async()=>{if(!selected)throw Error('请先选择键');if(!await confirmAction('永久删除键“'+selected+'”？'))return;await call('delete',active.id,selected);selected='';$('value').value='';$('key-name').textContent='';await loadObjects();});
-task(async()=>{await reload();renderWorkspace();});
+task(async()=>{const initial=await runtime.ready();document.documentElement.dataset.theme=initial.theme;await reload();renderWorkspace();});
 
 $('connection-dialog').addEventListener('close',()=>{$('connection-form').elements.namedItem('password').value='';});
 

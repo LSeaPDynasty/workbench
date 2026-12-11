@@ -25,3 +25,7 @@ release-*/
 plugin-packages/plugin-catalog.v1.json
 plugin-packages/local-media-*.wbplugin
 electron/plugin-contracts.cjs
+
+plugins/*/runtime.js
+plugin-packages/git-workbench-2.1.0.wbplugin
+plugin-packages/mc-hanhua-1.1.0.wbplugin
