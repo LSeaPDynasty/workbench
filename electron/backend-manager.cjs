@@ -19,7 +19,7 @@ class BackendManager{
      if(message.type==='ready'){clearTimeout(job.timer);resolve();}
      else if(message.type==='fatal'){reject(Error(message.error||'插件后台启动失败'));this.stop(id);}
      else if(message.type==='result'){const call=job.pending.get(message.id);if(call){job.pending.delete(message.id);clearTimeout(call.timer);message.error?call.reject(Error(message.error)):call.resolve(message.data);}}
-     else if(message.type==='host'){void (async()=>{try{if(this.registry.get(id).folder!==job.generation||job.stopping)throw Error('插件后台正在停止');const data=await this.host(id,message.method,message.args);if(this.jobs.get(id)===job&&!job.stopping)this.post(id,job,{type:'hostResult',id:message.id,data});}catch(error){if(this.jobs.get(id)===job)this.post(id,job,{type:'hostResult',id:message.id,error:error.message});}})();}
+     else if(message.type==='host'){void (async()=>{try{if(this.registry.get(id).folder!==job.generation||job.stopping)throw Error('插件后台正在停止');const data=await this.host(id,message.method,message.args,()=>{if(this.jobs.get(id)!==job||job.stopping||this.registry.get(id).folder!==job.generation)throw Error('插件后台已停止');});if(this.jobs.get(id)===job&&!job.stopping)this.post(id,job,{type:'hostResult',id:message.id,data});}catch(error){if(this.jobs.get(id)===job)this.post(id,job,{type:'hostResult',id:message.id,error:error.message});}})();}
      else if(message.type==='stopped')this.finish(id,job);
     });
     job.child.on('exit',()=>this.finish(id,job));job.child.on('error',()=>this.finish(id,job));

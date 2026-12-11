@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');const {EventEmitter}=require('node:events'),{createRequire}=require('node:module');
 test('host IPC authorizes senders and routes files to dynamically installed plugins',async()=>{
- const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-host-')),root=path.resolve(__dirname,'..'),callbacks=new Map(),sessions=new Map(),views=[],nativeChildren=[];let window,menu,selection=[],loaded=false,startError,consent=1,lastConsent;
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-host-')),root=path.resolve(__dirname,'..'),callbacks=new Map(),sessions=new Map(),views=[],nativeChildren=[];let window,menu,selection=[],loaded=false,startError,consent=1,lastConsent,pickOverride;
  const onlinePackage={manifest:{id:'online-test',name:'在线测试',version:'1.0.0',apiVersion:1,entry:'index.html',backend:'backend/index.cjs',permissions:['native.backend']},files:{'index.html':'<p>test</p>','backend/index.cjs':'exports.create=async()=>({request:async()=>true})'}};
  const onlineBody=Buffer.from(JSON.stringify(onlinePackage)),onlineAsset={id:50,name:'online-test-1.0.0.wbplugin',label:'在线测试',size:onlineBody.length,digest:'sha256:'+require('node:crypto').createHash('sha256').update(onlineBody).digest('hex')};
  class WC extends EventEmitter {constructor(){super();this.mainFrame={url:''};this.events=[];}async loadURL(url){this.mainFrame.url=url;loaded=true;}setWindowOpenHandler(){}send(name,data){this.events.push({name,data});}close(){this.closed=true;}isDestroyed(){return !!this.closed;}}
@@ -8,7 +8,7 @@ test('host IPC authorizes senders and routes files to dynamically installed plug
  class View {constructor(){this.webContents=new WC();views.push(this);}setVisible(v){this.visible=v;}setBounds(r){this.rect=r;}getBounds(){return this.rect;}}
  const electron={app:{commandLine:{appendSwitch(){}},whenReady:()=>Promise.resolve(),getPath:()=>base,getAppPath:()=>root,on(){},quit(){}},BrowserWindow:Win,WebContentsView:View,utilityProcess:{fork:entry=>{const child=require('node:child_process').fork(entry,[],{stdio:['ignore','ignore','ignore','ipc']});child.postMessage=message=>child.send(message);nativeChildren.push(child);return child;}},
   Tray:class extends EventEmitter {setToolTip(){}setContextMenu(){}destroy(){}},nativeImage:{createFromBitmap:()=>({})},ipcMain:{on:(key,fn)=>callbacks.set(key,fn),handle:(key,fn)=>callbacks.set(key,fn)},protocol:{registerSchemesAsPrivileged(){}},session:{fromPartition:id=>{if(!sessions.has(id))sessions.set(id,{setPermissionRequestHandler(){},setPermissionCheckHandler(){},webRequest:{onBeforeRequest(){}},protocol:{isProtocolHandled:async()=>false,handle(){},unhandle(){}}});return sessions.get(id);}},
-  net:{fetch:async url=>url.endsWith('/latest')?new Response(JSON.stringify({assets:[onlineAsset]})):new Response(onlineBody)},dialog:{showOpenDialog:async()=>({canceled:false,filePaths:selection}),showMessageBox:async(win,options)=>{lastConsent=options;return {response:consent};},showErrorBox:(title,msg)=>{startError=msg;}},Menu:{buildFromTemplate:items=>{menu=items;return {popup(){}};}}
+  net:{fetch:async url=>url.endsWith('/latest')?new Response(JSON.stringify({assets:[onlineAsset]})):new Response(onlineBody)},dialog:{showOpenDialog:async()=>pickOverride?pickOverride():({canceled:false,filePaths:selection}),showMessageBox:async(win,options)=>{lastConsent=options;return {response:consent};},showErrorBox:(title,msg)=>{startError=msg;}},Menu:{buildFromTemplate:items=>{menu=items;return {popup(){}};}}
  };
  const req=createRequire(path.join(root,'electron/main.cjs'));const code=await fs.readFile(path.join(root,'electron/main.cjs'),'utf8');
  vm.runInNewContext(code,{require:id=>id==='electron'?electron:id==='./update-auth.cjs'?{privateFeed:async()=>({token:'test'})}:req(id),__dirname:path.join(root,'electron'),URL,Response,Buffer,console,setTimeout,clearTimeout});
@@ -32,17 +32,18 @@ test('host IPC authorizes senders and routes files to dynamically installed plug
   await host('show','builtin-files',{x:20,y:90,width:1000,height:600});await plugin(fileView,'folders.enable',roots[0].id,false);assert.equal((await plugin(logView,'files.read',init.file.token,'text')).ok,false);assert.equal(await fs.readFile(path.join(root,'electron/main.cjs'),'utf8'),code);
   assert.equal((await plugin(fileView,'backend.request','who',[])).ok,false);
   const nativePackage={manifest:{id:'native-example',name:'原生测试',version:'1.0.0',apiVersion:1,entry:'index.html',backend:'backend/index.cjs',permissions:['native.backend','folders.read']},files:{'index.html':'<p>native</p>','backend/index.cjs':"exports.create=async ctx=>({request:async(method,args)=>method==='who'?ctx.id:ctx.host(method,...args)})"}};
-  const nativeFile=path.join(base,'example.wbplugin');await fs.writeFile(nativeFile,JSON.stringify(nativePackage));selection=[nativeFile];assert.equal((await host('install')).ok,true);await host('show','native-example',{x:20,y:90,width:1000,height:600});const nativeView=views.at(-1);
+  const nativeFile=path.join(base,'example.wbplugin');await fs.writeFile(nativeFile,JSON.stringify(nativePackage));selection=[nativeFile];assert.equal((await host('install')).ok,true);await host('show','native-example',{x:20,y:90,width:1000,height:600});let nativeView=views.at(-1);
   assert.equal((await plugin(nativeView,'backend.request','who',[])).data,'native-example');assert.equal((await plugin(nativeView,'backend.request','folders.resolve',[roots[0].id,''])).ok,false);assert.equal((await plugin(nativeView,'backend.request','browser.open',['https://example.com'])).ok,false);
+  let finishPick;pickOverride=()=>new Promise(resolve=>{finishPick=resolve;});const stalePick=plugin(nativeView,'folders.choose');await host('close','native-example');finishPick({canceled:false,filePaths:[chosen]});assert.equal((await stalePick).ok,false);pickOverride=null;await host('show','native-example',{x:20,y:90,width:1000,height:600});nativeView=views.at(-1);assert.equal((await plugin(nativeView,'folders.list')).data.length,0);
   selection=[chosen];const ownRoots=(await plugin(nativeView,'folders.choose')).data;assert.equal((await plugin(nativeView,'backend.request','folders.resolve',[ownRoots[0].id,''])).data,chosen);
   assert.ok((await plugin(nativeView,'initial')).data.capabilities.includes('view.command'));
   const rect={x:0,y:0,width:500,height:300};
   assert.equal((await plugin(fileView,'view.open','http://127.0.0.1:8098/',rect)).ok,false);
   assert.equal((await plugin(nativeView,'view.open','https://example.com',rect)).ok,false);
   assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/#play=one',rect)).ok,true);
-  const embedded=views.at(-1);
+  let embedded=views.at(-1);const oldEmbedded=embedded;
   assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/#play=two',rect)).ok,true);
-  assert.equal(embedded.webContents.mainFrame.url,'http://127.0.0.1:8098/#play=two');
+  embedded=views.at(-1);assert.notEqual(embedded,oldEmbedded);oldEmbedded.webContents.emit('did-fail-load',{},-2,'late failure');oldEmbedded.webContents.emit('render-process-gone');assert.equal(embedded.webContents.closed,undefined);assert.equal(embedded.webContents.mainFrame.url,'http://127.0.0.1:8098/#play=two');
   assert.equal(embedded.webContents.events.some(e=>e.name==='embed:play'),false);
   assert.equal((await plugin(nativeView,'view.command',{invalid:true})).ok,false);
   assert.equal((await plugin(nativeView,'view.command','x'.repeat(65537))).ok,false);
@@ -57,5 +58,5 @@ test('host IPC authorizes senders and routes files to dynamically installed plug
   await host('hide');assert.equal(embedded.webContents.closed,undefined);
   assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/',rect)).ok,false);
   await host('enable','native-example',false);assert.equal(embedded.webContents.closed,true);assert.equal((await plugin(nativeView,'backend.request','who',[])).ok,false);
- }finally{if(window)window.emit('closed');await Promise.all(nativeChildren.map(child=>child.exitCode!==null?Promise.resolve():new Promise(resolve=>child.once('exit',resolve))));await new Promise(r=>setTimeout(r,50));await fs.rm(base,{recursive:true,force:true});}
+ }finally{if(window)window.emit('closed');await Promise.all(nativeChildren.map(child=>child.exitCode!==null||child.signalCode!==null?Promise.resolve():new Promise(resolve=>child.once('exit',resolve))));await new Promise(r=>setTimeout(r,50));await fs.rm(base,{recursive:true,force:true});}
 });

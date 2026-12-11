@@ -23,3 +23,15 @@ test('Git backend migrates only its own legacy data and lives entirely in instal
  try{const accounts=await manager.request('git-workbench','accounts.list',[]);assert.equal(accounts.length,1);assert.equal(accounts[0].name,'账号');assert.equal((await manager.request('git-workbench','repos.list',[])).length,0);assert.equal((JSON.parse(await fs.readFile(path.join(base,'git-v1.json'),'utf8'))).accounts.length,2);}
  finally{manager.dispose();await Promise.all([...manager.jobs.values()].map(job=>job.stopped));await fs.rm(base,{recursive:true,force:true});}
 });
+
+test('staged update waits for disposal and invalidates outstanding host capabilities',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-generation-')),reg=new Registry(path.join(base,'packages'));await reg.init();
+ const old=pkg();old.files['backend/index.cjs']="exports.create=async ctx=>({request:async()=>ctx.host('delayed'),dispose:async()=>new Promise(resolve=>setTimeout(resolve,80))});";await reg.install(old);
+ let guard,entered;const started=new Promise(resolve=>{entered=resolve;});
+ const manager=new BackendManager({registry:reg,dataDir:path.join(base,'data'),fork:nodeFork,host:async(id,method,args,assertCurrent)=>{guard=assertCurrent;entered();return true;}});
+ try{await manager.request('sample-native','host',[]);await started;guard();let stopping;
+ const upgrade=reg.install(pkg('1.1.0'),{beforeCommit:async()=>{const job=manager.jobs.get('sample-native');manager.stop('sample-native');stopping=job.stopped;assert.throws(()=>guard(),/停止/);assert.equal(reg.get('sample-native').version,'1.0.0');await stopping;}});
+ await upgrade;assert.equal(reg.get('sample-native').version,'1.1.0');assert.equal(manager.jobs.size,0);assert.throws(()=>guard(),/停止/);
+ await assert.rejects(()=>reg.install(pkg('1.2.0'),{beforeCommit:async()=>{throw Error('commit rejected');}}),/rejected/);assert.equal(reg.get('sample-native').version,'1.1.0');
+ }finally{await manager.shutdown();await fs.rm(base,{recursive:true,force:true});}
+});

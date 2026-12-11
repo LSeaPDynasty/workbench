@@ -37,6 +37,7 @@ class Registry {
   install(pkg,options={}){return this.serial(async()=>{const m=validatePackage(pkg);const previous=this.items.get(m.id);const folder=m.version+'-'+randomUUID(),dest=path.join(this.dir,m.id,folder);await fs.mkdir(dest,{recursive:true});
     await fs.writeFile(path.join(dest,'package.wbplugin'),JSON.stringify(pkg));
     for(const [name,content] of Object.entries(pkg.files)){const out=path.join(dest,name);await fs.mkdir(path.dirname(out),{recursive:true});await fs.writeFile(out,content);}
+    await options.beforeCommit?.();
     this.items.set(m.id,{...m,folder,enabled:options.preserveEnabled&&previous?previous.enabled:true});try{await this.save();}catch(e){if(previous)this.items.set(m.id,previous);else this.items.delete(m.id);throw e;}return m;
   });}
   setEnabled(id,enabled){return this.serial(async()=>{const item=this.items.get(id);if(!item||typeof enabled!=='boolean')throw Error('无效的插件');const old=item.enabled;item.enabled=enabled;try{await this.save();}catch(e){item.enabled=old;throw e;}});}
