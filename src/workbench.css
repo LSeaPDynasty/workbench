@@ -89,3 +89,9 @@
  }
  .paper-preview,.desk-stage .writing{background:var(--color-paper)}
 }
+/* 首页仅展示设备本地时间；时钟无逐秒播报，避免打断辅助阅读。 */
+.desk-home{height:100%;max-width:none;display:grid;place-items:center}
+.home-clock{text-align:center;max-width:100%;padding:var(--space-8);border:1px solid var(--glass-edge);border-radius:var(--glass-radius);background:var(--glass-panel);backdrop-filter:blur(var(--glass-blur));box-shadow:var(--glass-shadow)}
+.home-clock time{display:block;font-size:var(--clock-size);font-weight:300;line-height:1.2;letter-spacing:var(--clock-spacing);font-variant-numeric:tabular-nums;white-space:nowrap}
+.home-clock p{margin-top:var(--space-4);font-size:var(--clock-date-size);color:var(--color-muted)}
+@media(prefers-reduced-transparency:reduce){.home-clock{background:var(--color-surface);border-color:var(--color-border);backdrop-filter:none;box-shadow:none}}

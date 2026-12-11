@@ -99,3 +99,4 @@
   --glass-popover: rgb(30 44 40 / 96%);
   --glass-backdrop: radial-gradient(ellipse at 12% 15%, rgb(55 102 83 / 56%), transparent 46%), radial-gradient(ellipse at 85% 18%, rgb(55 73 110 / 48%), transparent 48%), radial-gradient(ellipse at 68% 95%, rgb(95 80 58 / 38%), transparent 55%), #17221f;
 }
+:root{--clock-size:clamp(64px,12vw,144px);--clock-date-size:16px;--clock-spacing:-0.045em}
