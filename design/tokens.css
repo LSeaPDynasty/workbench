@@ -74,3 +74,28 @@
 /* 主体布局尺寸；颜色与组件间距沿用共享主题。 */
 :root{--shell-sidebar:184px;--shell-header:64px;--content-width:1120px;--space-8:32px;--space-10:40px}
 @media(max-width:900px){:root{--shell-sidebar:148px}}
+/* 毛玻璃材质：仅用于宿主界面，不改变插件主题与权限。 */
+:root {
+  --glass-chrome: rgb(250 253 251 / 62%);
+  --glass-panel: rgb(255 255 255 / 48%);
+  --glass-input: rgb(255 255 255 / 38%);
+  --glass-paper: rgb(255 255 255 / 76%);
+  --glass-edge: rgb(255 255 255 / 76%);
+  --glass-divider: rgb(66 102 91 / 14%);
+  --glass-shadow: 0 12px 36px rgb(36 70 60 / 7%), inset 0 1px 0 rgb(255 255 255 / 65%);
+  --glass-popover: rgb(249 253 251 / 94%);
+  --glass-blur: 24px;
+  --glass-radius: 16px;
+  --glass-backdrop: radial-gradient(ellipse at 12% 15%, rgb(152 199 183 / 62%), transparent 46%), radial-gradient(ellipse at 85% 18%, rgb(183 203 224 / 58%), transparent 48%), radial-gradient(ellipse at 68% 95%, rgb(226 209 182 / 64%), transparent 55%), #e9efec;
+}
+[data-theme='dark'] {
+  --glass-chrome: rgb(29 42 39 / 66%);
+  --glass-panel: rgb(44 60 56 / 48%);
+  --glass-input: rgb(19 31 29 / 38%);
+  --glass-paper: rgb(34 46 42 / 86%);
+  --glass-edge: rgb(211 239 226 / 15%);
+  --glass-divider: rgb(193 222 209 / 14%);
+  --glass-shadow: 0 12px 36px rgb(0 0 0 / 16%), inset 0 1px 0 rgb(217 245 230 / 8%);
+  --glass-popover: rgb(30 44 40 / 96%);
+  --glass-backdrop: radial-gradient(ellipse at 12% 15%, rgb(55 102 83 / 56%), transparent 46%), radial-gradient(ellipse at 85% 18%, rgb(55 73 110 / 48%), transparent 48%), radial-gradient(ellipse at 68% 95%, rgb(95 80 58 / 38%), transparent 55%), #17221f;
+}

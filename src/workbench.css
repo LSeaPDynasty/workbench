@@ -52,3 +52,40 @@
 .plugin-stage{min-height:0}
 @media(max-width:1000px){.desk-header .search{width:190px}.desk-header kbd{display:none}.desk-home,.desk-stage{padding:var(--space-6)}.desk-grid{grid-template-columns:1fr}.paper-preview{min-height:200px}.notelist{width:160px}.pageheading{flex-wrap:wrap}.desktop-native .desk-location{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* 静态背景透过半透明表面，保留文本的稳定对比。 */
+.desk-shell{background:var(--glass-backdrop)}
+.desk-header,.desktop-native .desk-header,.desk-bottom{
+  background:var(--glass-chrome);
+  backdrop-filter:blur(var(--glass-blur)) saturate(125%);
+  border-color:var(--glass-divider);
+}
+.desk-header,.desktop-native .desk-header{position:relative;z-index:40}
+.desk-bottom{position:relative;z-index:30}
+.desk-header .search,.desk-avatar{background:var(--glass-input);border-color:var(--glass-edge)}
+.continue-work,.desk-todos,.recent-item,.new-paper,.desk-stage .panel,.desk-stage .editor,.desk-stage .plugins-list,.desk-stage .plugins-search,.desk-stage .catalog-card{
+  background:var(--glass-panel);
+  backdrop-filter:blur(var(--glass-blur)) saturate(115%);
+  border-color:var(--glass-edge);
+  border-radius:var(--glass-radius);
+  box-shadow:var(--glass-shadow);
+}
+.paper-preview,.desk-stage .writing{background:var(--glass-paper);border-color:var(--glass-edge)}
+.paper-preview{border-radius:var(--radius-panel)}
+.desk-stage .notelist{background:var(--glass-input)}
+.desk-shell .settingrow,.desk-shell .taskline,.todo-sheet,.todo-sheet .taskrow,.recent-strip,.desk-session-area,.dock-divider{border-color:var(--glass-divider)}
+.dock-divider{background:var(--glass-divider)}
+.desk-shell .segmented{background:var(--glass-input)}
+.results,.session-popover{
+  background:var(--glass-popover);
+  border-color:var(--glass-edge);
+  box-shadow:var(--glass-shadow);
+}
+.desk-shell .recent-icon{background:var(--glass-paper);border-color:var(--glass-edge)}
+@media(prefers-reduced-transparency:reduce){
+ .desk-shell{background:var(--color-bg)}
+ .desk-header,.desktop-native .desk-header,.desk-bottom,.continue-work,.desk-todos,.recent-item,.new-paper,.desk-stage .panel,.desk-stage .editor,.desk-stage .plugins-list,.desk-stage .plugins-search,.desk-stage .catalog-card,.results,.session-popover{
+  background:var(--color-surface);backdrop-filter:none;border-color:var(--color-border);box-shadow:none;
+ }
+ .paper-preview,.desk-stage .writing{background:var(--color-paper)}
+}
