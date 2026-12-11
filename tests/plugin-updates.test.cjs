@@ -42,3 +42,11 @@ test('download verifies digest and identity; registry update preserves disabled 
   const restored=new Registry(dir);await restored.init();assert.equal(restored.list()[0].version,'1.1.0');assert.equal(restored.list()[0].enabled,false);assert.equal((await updater.check()).length,0);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('versioned catalog filters compatibility before selecting the highest package',async()=>{
+ const asset=(id,name,body)=>({id,name,size:body.length,digest:'sha256:'+createHash('sha256').update(body).digest('hex')});
+ const old=Buffer.from('{}'),a=asset(1,'test-plugin-1.0.0.wbplugin',old),b=asset(2,'test-plugin-2.0.0.wbplugin',old);
+ const index=Buffer.from(JSON.stringify({schemaVersion:1,packages:[{assetName:a.name,apiVersion:1},{assetName:b.name,apiVersion:2,requirements:{minHost:'999.0.0',capabilities:[]}}]}));const c=asset(3,'plugin-catalog.v1.json',index);
+ const updater=new PluginUpdates({list:()=>[]},async url=>url.endsWith('/latest')?new Response(JSON.stringify({assets:[a,b,c]})):new Response(index),async()=>({token:'test'}));assert.equal((await updater.catalog())[0].version,'1.0.0');
+ const {validatePackage}=require('../electron/plugin-registry.cjs');const p={manifest:{id:'future-test',name:'未来',version:'1.0.0',apiVersion:2,entry:'index.html',permissions:[],requirements:{minHost:'999.0.0',capabilities:[]}},files:{'index.html':''}};assert.throws(()=>validatePackage(p),e=>e.code==='INCOMPATIBLE_HOST');
+});

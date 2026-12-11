@@ -1,7 +1,6 @@
 const {createHash}=require('node:crypto');
-const {validatePackage}=require('./plugin-registry.cjs');
+const {validatePackage,newer,compatible}=require('./plugin-registry.cjs');
 const API='https://api.github.com/repos/LSeaPDynasty/workbench';
-function newer(a,b){const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;}
 function catalogAssets(assets){
  const items=new Map();
  for(const asset of assets){
@@ -29,8 +28,11 @@ class PluginUpdates{
  async refresh(){
   const response=await this.request(API+'/releases/latest','application/vnd.github+json');
   const release=JSON.parse((await readLimited(response,2*1024*1024)).toString('utf8'));
-  const items=candidates(this.registry.list(),Array.isArray(release.assets)?release.assets:[]);
-  this.available=new Map(catalogAssets(Array.isArray(release.assets)?release.assets:[]).map(item=>[item.id,item]));
+  let assets=Array.isArray(release.assets)?release.assets:[];
+  const index=assets.find(a=>a.name==='plugin-catalog.v1.json');
+  if(index){if(!Number.isSafeInteger(index.id)||index.id<=0||!Number.isSafeInteger(index.size)||index.size>1024*1024||!/^sha256:[a-f0-9]{64}$/.test(index.digest||''))throw Error('插件目录索引无效');const body=await readLimited(await this.request(API+'/releases/assets/'+index.id,'application/octet-stream'),1024*1024);if(body.length!==index.size||'sha256:'+createHash('sha256').update(body).digest('hex')!==index.digest)throw Error('插件目录摘要无效');const catalog=JSON.parse(body.toString('utf8'));if(catalog.schemaVersion!==1||!Array.isArray(catalog.packages))throw Error('插件目录版本无效');const allowed=new Set();for(const entry of catalog.packages){if(typeof entry.assetName!=='string')throw Error('插件目录条目无效');if(compatible(entry))allowed.add(entry.assetName);}assets=assets.filter(a=>allowed.has(a.name));}
+  const items=candidates(this.registry.list(),assets);
+  this.available=new Map(catalogAssets(assets).map(item=>[item.id,item]));
   this.pending=new Map(items.map(item=>[item.id,item]));
  }
  async check(){await this.refresh();return [...this.pending.values()].map(({assetId,digest,size,...item})=>item);}

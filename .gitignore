@@ -21,3 +21,7 @@ coverage/
 userdata/
 .DS_Store
 release-*/
+
+plugin-packages/plugin-catalog.v1.json
+plugin-packages/local-media-*.wbplugin
+electron/plugin-contracts.cjs

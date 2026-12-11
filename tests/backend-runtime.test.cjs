@@ -35,3 +35,16 @@ test('staged update waits for disposal and invalidates outstanding host capabili
  await assert.rejects(()=>reg.install(pkg('1.2.0'),{beforeCommit:async()=>{throw Error('commit rejected');}}),/rejected/);assert.equal(reg.get('sample-native').version,'1.1.0');
  }finally{await manager.shutdown();await fs.rm(base,{recursive:true,force:true});}
 });
+
+test('API 2 admission, cooperative cancellation, large results and crash backoff are bounded',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-governance-')),reg=new Registry(path.join(base,'packages'));await reg.init();const p=pkg();p.manifest.apiVersion=2;
+ p.files['backend/index.cjs']="exports.create=async()=>({request:async(method,args,ctx)=>{if(method==='large')return 'x'.repeat(8*1024*1024+1);if(method==='crash')process.exit(3);if(method==='hold')return new Promise((resolve,reject)=>{ctx.signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{name:'AbortError'})),{once:true});});return true;}});";await reg.install(p);
+ const manager=new BackendManager({registry:reg,dataDir:path.join(base,'data'),fork:nodeFork,host:async()=>true});
+ try{await manager.request('sample-native','ready',[]);const calls=[];for(let i=0;i<16;i++){const call=manager.request('sample-native','hold',[],{requestKey:'r'+i});call.catch(()=>{});calls.push(call);}await new Promise(resolve=>setTimeout(resolve,30));await assert.rejects(()=>manager.request('sample-native','extra',[]),e=>e.code==='BUSY');assert.equal(manager.diagnostics()[0].pending,16);for(let i=0;i<16;i++)assert.equal(manager.cancel('sample-native','r'+i),true);for(const call of calls)await assert.rejects(()=>call,e=>e.code==='CANCELLED');assert.equal(manager.cancel('sample-native','absent'),false);await assert.rejects(()=>manager.request('sample-native','large',[]),e=>e.code==='RESULT_TOO_LARGE');for(let i=0;i<3;i++)await assert.rejects(()=>manager.request('sample-native','crash',[]));await assert.rejects(()=>manager.request('sample-native','ready',[]),e=>e.code==='BACKOFF');assert.equal(manager.jobs.size,0);
+ }finally{await manager.shutdown();await fs.rm(base,{recursive:true,force:true});}
+});
+
+test('governed timeout keeps execution admission occupied until actual completion or cancellation',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-timeout-')),reg=new Registry(path.join(base,'packages'));await reg.init();const p=pkg();p.manifest.apiVersion=2;p.files['backend/index.cjs']="exports.create=async()=>({request:async(method,args,ctx)=>new Promise((resolve,reject)=>ctx.signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{name:'AbortError'}))))});";await reg.install(p);const manager=new BackendManager({registry:reg,dataDir:path.join(base,'data'),fork:nodeFork,host:async()=>true,requestTimeoutMs:20});
+ try{await assert.rejects(()=>manager.request('sample-native','hold',[],{requestKey:'timed'}),e=>e.code==='TIMEOUT');assert.equal(manager.jobs.get('sample-native').pending.size,1);assert.equal(manager.cancel('sample-native','timed'),true);for(let i=0;i<100&&manager.jobs.get('sample-native').pending.size;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(manager.jobs.get('sample-native').pending.size,0);}finally{await manager.shutdown();await fs.rm(base,{recursive:true,force:true});}
+});

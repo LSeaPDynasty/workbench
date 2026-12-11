@@ -1,5 +1,7 @@
 # 底层架构 v0.1
 
+现状索引：以 [插件运行时](PLUGIN-RUNTIME-V1.md) 与 [0.6.0 协议增量](PLUGIN-API-0.6.md) 区分已实现与源码状态；后续任务/多实例/存储决策见 [扩展 ADR](PLUGIN-EXTENSIONS-ADR.md)。下文历史规划不是现行 SDK 承诺。
+
 当前已实现范围见 [插件运行时](PLUGIN-RUNTIME-V1.md)：动态 UI 插件、WebContentsView 隔离、文件 Worker、授权根目录和文件转交。下文 SQLite、后台执行器及资源治理仍属于规划。
 
 状态：设计基线，尚未实现。2026-11-06。

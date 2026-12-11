@@ -1,5 +1,7 @@
 # 多应用运行时与资源治理 v0.1
 
+现行实现及版本边界见 [插件运行时](PLUGIN-RUNTIME-V1.md)、[0.6.0 增量](PLUGIN-API-0.6.md)；持久任务、多实例和存储启用条件见 [扩展 ADR](PLUGIN-EXTENSIONS-ADR.md)。下文规划不覆盖现行 close/超时语义。
+
 状态：设计与验收约束，尚未实现或基准测试。本文细化 ARCHITECTURE、PLUGIN-SPEC 的运行语义；参数均为待原型验证的初始策略，不是性能承诺。
 
 ## 1. 分开管理四类对象

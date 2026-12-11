@@ -1,5 +1,7 @@
 # 插件协议演进与兼容性
 
+实施更新：0.6.0 源码已落地安装恢复、API 1/2、requirements、目录索引、错误扩展及可选请求治理，详见 [协议增量](PLUGIN-API-0.6.md)。下文保留原始设计背景；实现范围和未完成部分以增量文档为准。阶段 E 决策见 [扩展 ADR](PLUGIN-EXTENSIONS-ADR.md)。
+
 状态：后续设计，未实现。当前契约见 [插件运行时](PLUGIN-RUNTIME-V1.md) 和 [后台协议](PLUGIN-CAPABILITIES.md)。本文不授予额外权限，不代表已提供 SDK。
 
 详细问题清单、模块边界、安装状态机、兼容策略及分阶段验收见 [插件架构与修复实施方案](PLUGIN-ARCHITECTURE-PLAN.md)。

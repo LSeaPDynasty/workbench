@@ -3,7 +3,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {Worker}=require('node:worker_threads');
-const {Registry,validatePackage}=require('./plugin-registry.cjs');
+const {Registry,validatePackage,CAPABILITIES,CAPABILITY_VERSIONS}=require('./plugin-registry.cjs');
 const {BackendManager}=require('./backend-manager.cjs');
 const {setupDesktopLifecycle}=require('./desktop-lifecycle.cjs');
 let desktopLifecycle;
@@ -48,10 +48,10 @@ async function installOnline(id){
 }
 const hostURL=pathToFileURL(path.join(__dirname,'../dist/index.html')).href;
 function files(method,...args){return new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('文件操作超时'));},15000);pending.set(id,{resolve,reject,timer});worker.postMessage({id,method,args});});}
-function result(fn){return async(...args)=>{try{return {ok:true,data:await fn(...args)};}catch(e){return {ok:false,error:e.message};}};}
+function result(fn){return async(...args)=>{try{return {ok:true,data:await fn(...args)};}catch(e){return {ok:false,error:e.message,errorInfo:{code:e.code||'INTERNAL_ERROR',requestId:String(++sequence)}};}};}
 function hostSender(e){if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==hostURL)throw Error('禁止访问');}
 function pluginSender(e){for(const [id,v]of views){if(e.sender===v.webContents&&e.senderFrame===v.webContents.mainFrame&&new URL(e.senderFrame.url).hostname===id){if(changing.has(id))throw Error('插件正在变更');registry.get(id);return id;}}throw Error('插件身份无效');}
-function requirePermission(id,permission){if(changing.has(id))throw Error('插件正在变更');if(!registry.get(id).permissions.includes(permission))throw Error('未授予此权限');}
+function requirePermission(id,permission){if(changing.has(id))throw Error('插件正在变更');if(!registry.get(id).permissions.includes(permission))throw Object.assign(Error('未授予此权限'),{code:'PERMISSION_DENIED'});}
 async function backendCapability(id,method,args,assertCurrent){
  const check=()=>{assertCurrent();requirePermission(id,'native.backend');};check();
  requirePermission(id,'native.backend');if(!Array.isArray(args)||args.length>4)throw Error('后台能力参数无效');
@@ -134,7 +134,7 @@ async function show(id,rect){if(changing.has(id))throw Error('插件正在变更
 async function install(){if(installing)throw Error('正在安装');installing=true;try{hide();const selected=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'工作台插件',extensions:['wbplugin']}]});if(selected.canceled)return registry.list();const info=await fs.stat(selected.filePaths[0]);if(info.size>6*1024*1024)throw Error('插件包超过 6 MB');const pkg=JSON.parse(await fs.readFile(selected.filePaths[0],'utf8'));const m=validatePackage(pkg);const permissions=m.permissions.map(p=>(permissionLabels)[p]);const consent=await dialog.showMessageBox(win,{type:'question',buttons:['取消','安装'],defaultId:0,cancelId:0,message:m.name+' '+m.version,detail:permissions.join('\n')||'无文件权限'});if(consent.response!==1)return registry.list();await commitPlugin(pkg);return registry.list();}finally{installing=false;}}
 let selectionGeneration=0;
 ipcMain.handle('host:request',result(async(e,method,args)=>{hostSender(e);if(!Array.isArray(args))throw Error('参数无效');switch(method){
- case 'list':return registry.list();case 'install':return install();
+ case 'list':return registry.list();case 'plugins.diagnostics':return {registry:registry.diagnostics,backends:backendManager.diagnostics()};case 'install':return install();
  case 'plugins.checkUpdates':return pluginUpdates().check();
  case 'plugins.catalog':return pluginUpdates().catalog();
  case 'plugins.installOnline':return installOnline(args[0]);
@@ -151,7 +151,7 @@ ipcMain.handle('host:request',result(async(e,method,args)=>{hostSender(e);if(!Ar
  default:throw Error('未知操作');
 }}));
 ipcMain.handle('plugin:request',result(async(e,method,args)=>{const id=pluginSender(e);if(typeof method!=='string'||!Array.isArray(args)||args.length>4)throw Error('参数无效');
- if(method==='initial'){if(registry.get(id).permissions.some(p=>permissionLabels[p]==='旧版扩展权限'))throw Error('此插件需升级，请在插件管理中更新');return {theme,file:lastOpened.get(id)||null,capabilities:['backend.request','view.open','view.bounds','view.close','view.command','embed.state','embed.park']};}
+ if(method==='initial'){if(registry.get(id).permissions.some(p=>permissionLabels[p]==='旧版扩展权限'))throw Error('此插件需升级，请在插件管理中更新');return {theme,file:lastOpened.get(id)||null,capabilities:CAPABILITIES,capabilityVersions:CAPABILITY_VERSIONS};}
  if(method.startsWith('folders.')||method==='files.list'||method==='files.menu')requirePermission(id,'folders.read');
  switch(method){
  case 'folders.list':return files('listRoots',id);
@@ -161,7 +161,8 @@ ipcMain.handle('plugin:request',result(async(e,method,args)=>{const id=pluginSen
  case 'files.list':return files('list',id,args[0],args[1]||'',args[2]||0);
  case 'files.read':requirePermission(id,'file.receive');return files('read',id,args[0],args[1]);
  case 'files.menu':{if(active!==id)throw Error('应用不在前台');const token=args[0],file=await files('describe',id,token);const handlers=registry.handlers(file.name);const items=handlers.length?handlers.map(handler=>({label:handler.name,click:async()=>{try{registry.get(handler.id);requirePermission(handler.id,'file.receive');const grant=await files('grant',id,token,handler.id);lastOpened.set(handler.id,grant);const target=views.get(handler.id);if(target)target.webContents.send('plugin:open',grant);win.webContents.send('host:navigate',handler.id);}catch(err){win.webContents.send('host:error',err.message);}}})):[{label:'没有可用应用',enabled:false}];Menu.buildFromTemplate([{label:'打开方式',submenu:items}]).popup({window:win});return;}
- case 'backend.request':return backendManager.request(id,args[0],args[1]);
+ case 'backend.request':return backendManager.request(id,args[0],args[1],args[2]);
+ case 'backend.cancel':requirePermission(id,'native.backend');return backendManager.cancel(id,args[0]);
  case 'view.open':{requirePermission(id,'native.backend');if(active!==id)throw Error('请先打开此应用');const target=embedTarget(args[0]),rect=embedBounds(id,args[1]);if(embeds.get(id)&&embeds.get(id).url!==target)closeEmbed(id);const entry=embedView(id);entry.rect={...args[1]};entry.view.setBounds(rect);entry.view.setVisible(true);if(entry.url!==target){entry.url=target;await entry.view.webContents.loadURL(target);}return true;}
  case 'view.bounds':{requirePermission(id,'native.backend');const entry=embeds.get(id);if(!entry)throw Error('内嵌视图未打开');entry.view.setBounds(embedBounds(id,args[0]));return true;}
  case 'view.close':closeEmbed(id);return true;

@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {newer} from '../plugin-sources/sdk/contracts';
 import {Search,RefreshCw,Download,FolderOpen,FileText,Cpu,Layers,Puzzle} from 'lucide-react';
 import type {PluginInfo,PluginUpdate,OnlinePlugin} from './desktop';
 import './plugins.css';
@@ -11,7 +12,7 @@ export function PluginManager({plugins,onChange}:{plugins:PluginInfo[];onChange:
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  async function run(key:string,fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(key);setError('');setMessage('');try{await fn();}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'操作失败');}finally{lock.current=false;if(mounted.current)setBusy('');}}
  async function check(){const items=await window.desktop!.plugins.checkUpdates();if(!mounted.current)return;setUpdates(items);setChecked(true);setMessage(items.length?'发现 '+items.length+' 个更新':'插件已是最新版本');}
- async function browse(){const items=await window.desktop!.plugins.catalog();if(!mounted.current)return;setOnline(items);setOnlineLoaded(true);setUpdates(items.flatMap(item=>{const old=plugins.find(p=>p.id===item.id);const a=item.version.split('.').map(Number),b=old?.version.split('.').map(Number);const diff=b?a.findIndex((value,index)=>value!==b[index]):-1;return old&&b&&diff>=0&&a[diff]>b[diff]?[{id:item.id,name:old.name,version:item.version,from:old.version}]:[];}));setChecked(true);setMessage('');}
+ async function browse(){const items=await window.desktop!.plugins.catalog();if(!mounted.current)return;setOnline(items);setOnlineLoaded(true);setUpdates(items.flatMap(item=>{const old=plugins.find(p=>p.id===item.id);return old&&newer(item.version,old.version)?[{id:item.id,name:old.name,version:item.version,from:old.version}]:[];}));setChecked(true);setMessage('');}
  function selectTab(value:'installed'|'online'){setTab(value);setQuery('');setMessage('');setError('');if(value==='online'&&!onlineLoaded&&window.desktop)void run('catalog',browse);}
  useEffect(()=>{if(window.desktop)void run('check',check);},[]);
  const available=updates.filter(u=>plugins.some(p=>p.id===u.id&&p.version===u.from));
