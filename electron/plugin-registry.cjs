@@ -8,7 +8,7 @@ function safeRelative(name) {
 }
 function validatePackage(pkg) {
   const m = pkg?.manifest;
-  if (!m || !/^[a-z][a-z0-9-]{1,40}$/.test(m.id) || typeof m.name !== 'string' || !m.name.trim() || m.name.length > 40 || !/^\d+\.\d+\.\d+$/.test(m.version) || m.apiVersion !== 1) throw Error('插件信息或 API 版本无效');
+  if (!m || typeof m.id!=='string' || typeof m.version!=='string' || !/^[a-z][a-z0-9-]{1,40}$/.test(m.id) || typeof m.name !== 'string' || !m.name.trim() || m.name.length > 40 || !/^\d+\.\d+\.\d+$/.test(m.version) || m.apiVersion !== 1) throw Error('插件信息或 API 版本无效');
   safeRelative(m.entry);
   if (!Array.isArray(m.permissions) || m.permissions.some(x=>!PERMISSIONS.has(x))) throw Error('不支持的插件权限');
   if (m.fileTypes !== undefined && (!Array.isArray(m.fileTypes) || m.fileTypes.length > 50 || m.fileTypes.some(x=>typeof x!=='string'||!/^\.[a-z0-9]{1,12}$/.test(x)))) throw Error('文件类型无效');

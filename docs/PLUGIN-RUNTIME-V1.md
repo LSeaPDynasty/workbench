@@ -1,6 +1,6 @@
 # 已实现的插件运行时与文件应用
 
-2026-11-12，宿主 0.5.0 / API 1，Git 插件 2.0.0。本文件描述当前实现，优先于此前路线图中的未实现规划。
+2026-12-11，API 1；本轮源码目标宿主 0.5.8，发布状态见 PROJECT-CONTEXT.md。本文件描述当前实现，优先于此前路线图中的未实现规划。后续设计见 [协议演进](PLUGIN-EVOLUTION.md)。
 
 ## 主体与插件边界
 
@@ -9,6 +9,10 @@
 安装包目前采用有大小上限的 JSON 资源容器，**不是之前规划的 ZIP**。结构为 `{manifest, files: {"index.html": "..."}}`，最大 6 MiB 输入、5 MiB 资源、100 个文件；禁止路径穿越、非法 Windows 路径及大小写重复名。现在支持显式授权的后台 Node 入口，但仍不执行安装脚本；后台代码是可信本机代码，不是安全沙箱。包格式便于独立安装并减少解压攻击面；ZIP 支持以后单独版本化。
 
 manifest 字段：id（小写字母数字连字符）、name、version（语义版本三段）、apiVersion（数字 1）、entry、permissions、fileTypes、可选后台入口 backend（backend/ 下的 .cjs 文件）（扩展名列表）。例子见 plugins/*/manifest.json。新增支持现有 SDK 的插件，只更新插件包；扩展宿主 SDK 仍需要升级主体。
+
+精确校验：id 是字符串，匹配 `^[a-z][a-z0-9-]{1,40}$`；name 是非空字符串，原始长度不超过 40，注册时 trim；version 是字符串，匹配 `^\d+\.\d+\.\d+$`，不接受预发布后缀。当前允许前导零，不等于完整 SemVer。entry 是存在于 files 的相对路径字符串。permissions 必填数组，允许 folders.read、file.receive、git.manage（仅旧包识别）、native.backend、browser.open、network.proxy，重复项归一化，未知权限拒绝。fileTypes 可省略，最多 50 个，逐项匹配 `^\.[a-z0-9]{1,12}$`，非空时必须有 file.receive。backend 与 native.backend 必须同时存在，入口必须是 backend/ 下实际存在的 .cjs 文件。
+
+资源路径最长 240 字符，禁止空段、反斜杠、冒号、NUL、绝对路径、`.`/`..`、末尾点/空格及 Windows 保留设备名。files 为字符串资源字典，文件名大小写不得冲突；5 MiB 按资源内容 UTF-8 字节总和计，6 MiB 为输入容器限制。未知 manifest 字段目前被忽略，不可据此宣称兼容门禁已生效。
 
 通用权限包括 `native.backend`（运行可信本机代码）、`browser.open`、`network.proxy`。主体以 Electron utility process 懒加载插件声明的后台入口，只按插件身份路由请求。Git/GitHub 业务和命令封装全部位于 Git 插件包内。旧 `git.manage` 仅用于识别旧插件并提示升级，不再对应主体业务接口。
 
@@ -33,6 +37,30 @@ manifest 字段：id（小写字母数字连字符）、name、version（语义�
 - `files.menu(token)`：原生右键菜单。宿主扫描已启用插件的 fileTypes，动态生成打开方式，不硬编码应用 ID。
 - `files.readText(token)` / `readImage(token)`：转交时给接收插件创建专属令牌，只能读指定文件。停用来源、停用接收应用或移除目录时撤销相应引用。
 - `initial()` / `onOpen()` / `onTheme()`：接收文件和主题。再次打开文件会更新既有插件页面。
+
+### 能力发现与错误
+
+0.5.8 起 initial() 返回 `{theme,file,capabilities}`，capabilities 为字符串数组：backend.request、view.open、view.bounds、view.close、view.command、embed.state、embed.park。旧宿主可能缺少此字段，插件应保守降级。能力存在不代表已授权；仍逐次校验权限。API 版本仍精确匹配数字 1，不支持 manifest 最低宿主版本门禁。
+
+当前 IPC 返回 `{ok:true,data}` 或 `{ok:false,error:字符串}`；公开 SDK Promise 成功返回 data，失败抛出 Error，message 为反馈文本。没有公开 requestId 或稳定 code；不得依赖中文文案做业务分支。旧 PLUGIN-SPEC 的结构化错误属于规划，演进时需兼容旧桥。
+
+### 内嵌视图
+
+view.open(url,rect)、view.bounds(rect)、view.close()、view.command(message) 成功返回 true。open/bounds/command 要求 native.backend；close 仅关闭调用插件自己的视图，允许重复关闭。open 要求插件在前台。每插件最多一块视图，rect 为有限数字 x/y/width/height，相对插件区域，四舍五入并裁剪到窗口。open 仅接受最多 2048 字符、无凭据、端口 1024–65535 的 HTTP 回环地址（127.0.0.1、localhost、[::1]）。相同 URL 复用；0.5.8 起 URL 改变直接加载，不解析业务片段。需要不重载更新内容时使用 command，由插件解释字符串，UTF-8 最多 64 KiB。
+
+内嵌页使用独立非持久 session，Node 关闭、隔离和 sandbox 开启，拒绝权限、开窗及页面导航。它不沿用 wb-plugin 页面的本地资源 CSP/网络拦截，HTTP 服务负责自身鉴权和资源策略；仅允许回环入口不代表页面所有子资源被限制为回环。
+
+内嵌页公开 embedHost：embedded=true、park()、close()、onCommand(callback)、report(state)。report 仅接受 JSON 可序列化非数组对象，UTF-8 最多 64 KiB，字段由插件定义。宿主只接收当前视图主框架事件，不接受自报身份。onPlay 是旧宿主兼容监听器，0.5.8 不再发送播放业务事件；播放语义留在插件内。
+
+父页面通过 onEmbedState(state)、onEmbedParked()、onEmbedClosed()、onEmbedError(message) 订阅；所有 on* 返回取消监听函数。park 和切换页面保留视图与后台；关闭插件、停用、升级、卸载、退出销毁；加载失败或渲染崩溃也销毁视图。onEmbedClosed 对应内嵌页主动 close，不保证每种销毁都通知；错误事件不代表持久任务恢复。0.5.8 起 open 的加载失败也拒绝 Promise。
+
+| 能力 | 最低宿主与兼容方式 |
+| --- | --- |
+| 本机后台 | 0.5.0；声明 backend/native.backend |
+| 在线新安装 | 0.5.1；宿主管理入口，插件不可访问 |
+| 内嵌 view.open/bounds/close | 0.5.3；旧主体降级外部浏览器 |
+| view.command、park/state | 已存在于 0.5.7；更早细分版本未建立可靠矩阵，按能力探测保守降级 |
+| initial().capabilities、通用 URL 加载和事件主框架校验 | 本轮 0.5.8；发布前不可假定已安装用户具备 |
 
 文件 I/O 在 Worker 线程执行。文件夹配置和插件注册表保存在应用 userData 下，目前为原子替换 JSON；SQLite 尚未接入。文件阅读服务只读原文件；获授权的本机后台插件可按自己的功能写入文件。
 

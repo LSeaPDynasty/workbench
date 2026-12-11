@@ -3,11 +3,11 @@ test('host IPC authorizes senders and routes files to dynamically installed plug
  const base=await fs.mkdtemp(path.join(os.tmpdir(),'wb-host-')),root=path.resolve(__dirname,'..'),callbacks=new Map(),sessions=new Map(),views=[],nativeChildren=[];let window,menu,selection=[],loaded=false,startError,consent=1,lastConsent;
  const onlinePackage={manifest:{id:'online-test',name:'在线测试',version:'1.0.0',apiVersion:1,entry:'index.html',backend:'backend/index.cjs',permissions:['native.backend']},files:{'index.html':'<p>test</p>','backend/index.cjs':'exports.create=async()=>({request:async()=>true})'}};
  const onlineBody=Buffer.from(JSON.stringify(onlinePackage)),onlineAsset={id:50,name:'online-test-1.0.0.wbplugin',label:'在线测试',size:onlineBody.length,digest:'sha256:'+require('node:crypto').createHash('sha256').update(onlineBody).digest('hex')};
- class WC extends EventEmitter {constructor(){super();this.mainFrame={url:''};this.events=[];}async loadURL(url){this.mainFrame.url=url;loaded=true;}setWindowOpenHandler(){}send(name,data){this.events.push({name,data});}close(){this.closed=true;}}
+ class WC extends EventEmitter {constructor(){super();this.mainFrame={url:''};this.events=[];}async loadURL(url){this.mainFrame.url=url;loaded=true;}setWindowOpenHandler(){}send(name,data){this.events.push({name,data});}close(){this.closed=true;}isDestroyed(){return !!this.closed;}}
  class Win extends EventEmitter {constructor(){super();window=this;this.webContents=new WC();this.contentView={addChildView(){},removeChildView(){}};}setTitleBarOverlay(value){this.overlay=value;}setBackgroundColor(){}hide(){this.hidden=true;}show(){this.hidden=false;}focus(){}isMinimized(){return false;}getContentSize(){return [1320,880];}isDestroyed(){return false;}async loadURL(url){await this.webContents.loadURL(url);}}
- class View {constructor(){this.webContents=new WC();views.push(this);}setVisible(v){this.visible=v;}setBounds(r){this.rect=r;}}
+ class View {constructor(){this.webContents=new WC();views.push(this);}setVisible(v){this.visible=v;}setBounds(r){this.rect=r;}getBounds(){return this.rect;}}
  const electron={app:{commandLine:{appendSwitch(){}},whenReady:()=>Promise.resolve(),getPath:()=>base,getAppPath:()=>root,on(){},quit(){}},BrowserWindow:Win,WebContentsView:View,utilityProcess:{fork:entry=>{const child=require('node:child_process').fork(entry,[],{stdio:['ignore','ignore','ignore','ipc']});child.postMessage=message=>child.send(message);nativeChildren.push(child);return child;}},
-  Tray:class extends EventEmitter {setToolTip(){}setContextMenu(){}destroy(){}},nativeImage:{createFromBitmap:()=>({})},ipcMain:{on(){},handle:(key,fn)=>callbacks.set(key,fn)},protocol:{registerSchemesAsPrivileged(){}},session:{fromPartition:id=>{if(!sessions.has(id))sessions.set(id,{setPermissionRequestHandler(){},setPermissionCheckHandler(){},webRequest:{onBeforeRequest(){}},protocol:{isProtocolHandled:async()=>false,handle(){},unhandle(){}}});return sessions.get(id);}},
+  Tray:class extends EventEmitter {setToolTip(){}setContextMenu(){}destroy(){}},nativeImage:{createFromBitmap:()=>({})},ipcMain:{on:(key,fn)=>callbacks.set(key,fn),handle:(key,fn)=>callbacks.set(key,fn)},protocol:{registerSchemesAsPrivileged(){}},session:{fromPartition:id=>{if(!sessions.has(id))sessions.set(id,{setPermissionRequestHandler(){},setPermissionCheckHandler(){},webRequest:{onBeforeRequest(){}},protocol:{isProtocolHandled:async()=>false,handle(){},unhandle(){}}});return sessions.get(id);}},
   net:{fetch:async url=>url.endsWith('/latest')?new Response(JSON.stringify({assets:[onlineAsset]})):new Response(onlineBody)},dialog:{showOpenDialog:async()=>({canceled:false,filePaths:selection}),showMessageBox:async(win,options)=>{lastConsent=options;return {response:consent};},showErrorBox:(title,msg)=>{startError=msg;}},Menu:{buildFromTemplate:items=>{menu=items;return {popup(){}};}}
  };
  const req=createRequire(path.join(root,'electron/main.cjs'));const code=await fs.readFile(path.join(root,'electron/main.cjs'),'utf8');
@@ -35,6 +35,27 @@ test('host IPC authorizes senders and routes files to dynamically installed plug
   const nativeFile=path.join(base,'example.wbplugin');await fs.writeFile(nativeFile,JSON.stringify(nativePackage));selection=[nativeFile];assert.equal((await host('install')).ok,true);await host('show','native-example',{x:20,y:90,width:1000,height:600});const nativeView=views.at(-1);
   assert.equal((await plugin(nativeView,'backend.request','who',[])).data,'native-example');assert.equal((await plugin(nativeView,'backend.request','folders.resolve',[roots[0].id,''])).ok,false);assert.equal((await plugin(nativeView,'backend.request','browser.open',['https://example.com'])).ok,false);
   selection=[chosen];const ownRoots=(await plugin(nativeView,'folders.choose')).data;assert.equal((await plugin(nativeView,'backend.request','folders.resolve',[ownRoots[0].id,''])).data,chosen);
-  await host('enable','native-example',false);assert.equal((await plugin(nativeView,'backend.request','who',[])).ok,false);
+  assert.ok((await plugin(nativeView,'initial')).data.capabilities.includes('view.command'));
+  const rect={x:0,y:0,width:500,height:300};
+  assert.equal((await plugin(fileView,'view.open','http://127.0.0.1:8098/',rect)).ok,false);
+  assert.equal((await plugin(nativeView,'view.open','https://example.com',rect)).ok,false);
+  assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/#play=one',rect)).ok,true);
+  const embedded=views.at(-1);
+  assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/#play=two',rect)).ok,true);
+  assert.equal(embedded.webContents.mainFrame.url,'http://127.0.0.1:8098/#play=two');
+  assert.equal(embedded.webContents.events.some(e=>e.name==='embed:play'),false);
+  assert.equal((await plugin(nativeView,'view.command',{invalid:true})).ok,false);
+  assert.equal((await plugin(nativeView,'view.command','x'.repeat(65537))).ok,false);
+  assert.equal((await plugin(nativeView,'view.command','custom:message')).ok,true);
+  assert.deepEqual(embedded.webContents.events.at(-1),{name:'embed:command',data:'custom:message'});
+  const report=callbacks.get('embed:state'),before=nativeView.webContents.events.length;
+  report({...event(embedded.webContents),senderFrame:{url:'http://127.0.0.1:8098/'}},{title:'forged'});
+  report(event(embedded.webContents),{title:'x'.repeat(65537)});
+  assert.equal(nativeView.webContents.events.length,before);
+  report(event(embedded.webContents),{title:'有效状态'});
+  assert.equal(nativeView.webContents.events.at(-1).name,'plugin:embed-state');assert.equal(nativeView.webContents.events.at(-1).data.title,'有效状态');
+  await host('hide');assert.equal(embedded.webContents.closed,undefined);
+  assert.equal((await plugin(nativeView,'view.open','http://127.0.0.1:8098/',rect)).ok,false);
+  await host('enable','native-example',false);assert.equal(embedded.webContents.closed,true);assert.equal((await plugin(nativeView,'backend.request','who',[])).ok,false);
  }finally{if(window)window.emit('closed');await Promise.all(nativeChildren.map(child=>child.exitCode!==null?Promise.resolve():new Promise(resolve=>child.once('exit',resolve))));await new Promise(r=>setTimeout(r,50));await fs.rm(base,{recursive:true,force:true});}
 });

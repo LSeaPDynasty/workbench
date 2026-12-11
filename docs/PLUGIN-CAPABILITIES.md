@@ -19,7 +19,7 @@ manifest 可声明 `"backend":"backend/index.cjs"`，同时必须声明 `native.
 ## 运行与权限
 
 - 首次请求时创建独立 Electron utility process；没有后台插件时不启动后台进程。
-- 请求最多 64 KiB，最长 150 秒；启动限时 15 秒。进程退出会拒绝未完成请求，下一次请求可重新启动。
+- method 为非空字符串，最长 100 字符；args 必须是数组，JSON 序列化后的 UTF-8 内容最多 64 KiB（不包含 method）。最长等待 150 秒，启动另限时 15 秒；超时仅停止等待，不取消后台工作，迟到结果丢弃，不得自动重试可能写入的操作。host 回调等待 60 秒，参数为最多 4 项的数组。进程退出会拒绝未完成请求，下一次请求可重新启动。当前没有统一结果大小或并发限额，插件需自行限制分页和并发。
 - 更新、停用、卸载、关闭页面或退出会调用 dispose；两秒内未停止则终止进程。只隐藏页面时继续保留。
 - 数据放在 userData/plugin-data/<id>；更新后台代码保留数据，迁移由插件自己实现，卸载不删除数据。
 - host 回调仅支持 folders.list、folders.resolve、dialog.directory、browser.open、network.proxy，身份由运行时固定。打开目录和浏览器要求页面在前台。

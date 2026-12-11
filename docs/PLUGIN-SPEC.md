@@ -2,6 +2,8 @@
 
 以下为早期规划。当前 API 1 的包格式、真实 SDK 和已实现边界以 [PLUGIN-RUNTIME-V1.md](PLUGIN-RUNTIME-V1.md) 为准，安装包已采用 `.wbplugin` JSON 容器而非 ZIP。
 
+本文中的字符串 apiVersion、对象 entry、storage/queries 权限、生命周期迁移和结构化错误均不可直接用于现有插件。新增插件从 plugins/*/manifest.json 与现行运行时协议开始；未来兼容性、错误和任务协议的实施门槛见 [PLUGIN-EVOLUTION.md](PLUGIN-EVOLUTION.md)。
+
 ## 安装包
 
 第一版采用包含 manifest.json、界面静态资源和可选后台入口的 ZIP 包。运行时安装无需重新构建主程序；第一版允许安装后重启插件宿主，不承诺热更新。
