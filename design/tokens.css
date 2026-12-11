@@ -71,3 +71,6 @@
   --color-dock-task: #3d5747;
   --color-dock-file: #594e3b;
 }
+/* 主体布局尺寸；颜色与组件间距沿用共享主题。 */
+:root{--shell-sidebar:184px;--shell-header:64px;--content-width:1120px;--space-8:32px;--space-10:40px}
+@media(max-width:900px){:root{--shell-sidebar:148px}}
