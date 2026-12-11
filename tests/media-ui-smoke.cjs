@@ -40,7 +40,7 @@ app.whenReady().then(async()=>{
  await until(()=>embed.webContents.executeJavaScript('document.querySelector("#video").currentTime>=1'));
  await embed.webContents.executeJavaScript('document.querySelector("#video").pause()');await pause(150);await Promise.all(saves);assert.ok(catalog.watch.get(first.id).position>=1);
 
- const pkg=JSON.parse(await fs.readFile(path.join(__dirname,'../plugin-packages/local-media-1.5.0.wbplugin'),'utf8')),packageDir=path.join(base,'package');await fs.mkdir(packageDir);
+ const pkg=JSON.parse(await fs.readFile(path.join(__dirname,'../plugin-packages/local-media-1.5.1.wbplugin'),'utf8')),packageDir=path.join(base,'package');await fs.mkdir(packageDir);
  for(const [name,body]of Object.entries(pkg.files)){const file=path.join(packageDir,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,body);}
  const backend=await require('../plugins/media/backend/index.cjs').create(context);
  const desktop=new BrowserWindow({show:false,width:1200,height:850,webPreferences:{sandbox:true,contextIsolation:true,preload:path.resolve(__dirname,'../electron/plugin-preload.cjs')}});

@@ -21,3 +21,10 @@ test('natural episode ordering and watch filtering precede pagination; read-only
  catalog.state.libraries[0].enabled=false;assert.throws(()=>catalog.item(id(65)));assert.equal(catalog.list({watchFilter:'continue'}).total,0);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+test('watch write size is bounded before commit, preserving previous disk and memory state',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wb-watch-size-'));try{const store=new WatchStore(dir);await store.init();await store.set(id(0),{position:1,duration:2,watched:false});const before=await fs.readFile(store.file,'utf8');
+ for(let n=1;n<50000;n++)store.entries[id(n)]={position:604799.9999999999,duration:604799.9999999999,watched:false,updatedAt:Number.MAX_SAFE_INTEGER};
+ await assert.rejects(()=>store.set(id(0),{position:2,duration:2,watched:true}),/8 MiB/);
+ assert.equal(store.get(id(0)).position,1);assert.equal(await fs.readFile(store.file,'utf8'),before);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
