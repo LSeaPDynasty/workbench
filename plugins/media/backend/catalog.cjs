@@ -1,5 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const TYPES={'.mp3':['music','audio/mpeg'],'.flac':['music','audio/flac'],'.wav':['music','audio/wav'],'.m4a':['music','audio/mp4'],'.aac':['music','audio/aac'],'.ogg':['music','audio/ogg'],'.opus':['music','audio/ogg'],'.mp4':['video','video/mp4'],'.m4v':['video','video/mp4'],'.webm':['video','video/webm'],'.mkv':['video','video/x-matroska'],'.mov':['video','video/quicktime'],'.avi':['video','video/x-msvideo']};
+const {WatchStore}=require('./watch.cjs');
 const LIMIT=50000,MAX_PLAYLISTS=200,MAX_TRACKS=10000;
 const key=(root,relative)=>JSON.stringify([root,relative]);
 function legacyId(root,relative){return createHash('sha256').update(root+'\0'+relative).digest('hex').slice(0,32);}
@@ -12,7 +13,7 @@ class Catalog{
  constructor(context){
   this.context=context;this.state={version:2,libraries:[],items:[],favorites:[],playlists:[],aliases:{},legacy:[]};
   this.revision=0;this.generation=0;this.scan={running:false,visited:0,found:0,errors:0,hashedBytes:0};this.tasks=new Set();this.tail=Promise.resolve();
-  this.file=path.join(context.dataDir,'catalog-v2.json');this.byId=new Map();
+  this.watch=new WatchStore(context.dataDir);this.file=path.join(context.dataDir,'catalog-v2.json');this.byId=new Map();
  }
  async read(file){const info=await fs.stat(file);if(info.size>64*1024*1024)throw Error('媒体索引过大');return JSON.parse(await fs.readFile(file,'utf8'));}
  async init(){
@@ -26,7 +27,7 @@ class Catalog{
     await this.save(); // Keep v1 intact; an explicit scan computes hashes and migrates references.
    }catch(legacyError){if(legacyError.code!=='ENOENT')throw legacyError;}
   }
-  this.reindex();
+  this.reindex();await this.watch.init();
  }
  validate(data){
   const text=(v,max=256)=>typeof v==='string'&&v.length<=max;
@@ -52,12 +53,14 @@ class Catalog{
  library(id){const value=this.state.libraries.find(l=>l.id===id&&l.enabled);if(!value)throw Error('媒体库未启用');return value;}
  item(id){const value=this.materialize(this.record(id));if(!value.available)throw Error('文件不可用，请启用媒体库或重新扫描');return value;}
  list(input={}){
-  const {kind='all',query='',library='',favorite=false,page=0,playlist='',availableOnly=false}=input;
+  const {kind='all',query='',library='',favorite=false,page=0,playlist='',availableOnly=false,watchFilter='all',readOnly=false}=input;
   if(!['all','music','video'].includes(kind)||typeof query!=='string'||query.length>256||typeof library!=='string'||typeof playlist!=='string'||!Number.isSafeInteger(page)||page<0||page>1000)throw Error('筛选参数无效');
+  if(!['all','continue','watched','unwatched'].includes(watchFilter))throw Error('观看筛选无效');
   const selected=playlist?this.playlist(playlist):null,q=query.toLowerCase();
   let items=(selected?selected.tracks.map(id=>this.byId.get(id)).filter(Boolean):this.state.items).map(i=>this.materialize(i,library)).filter(i=>(selected||i.available)&&(!availableOnly||i.available)&&(!library||i.available)&&(kind==='all'||i.kind===kind)&&(!favorite||this.state.favorites.includes(i.id))&&(!q||(i.title+' '+i.artist+' '+i.album).toLowerCase().includes(q)));
-  if(!selected)items.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
-  return {items:items.slice(page*60,(page+1)*60).map(i=>publicItem(i,this.state.favorites)),total:items.length,next:(page+1)*60<items.length?page+1:null};
+  if(!readOnly)items=items.filter(i=>{const w=this.watch.get(i.id);return watchFilter==='all'||watchFilter==='watched'&&w.watched||watchFilter==='unwatched'&&!w.watched||watchFilter==='continue'&&!w.watched&&w.position>0;});
+  if(!selected)items.sort((a,b)=>watchFilter==='continue'&&!readOnly?this.watch.get(b.id).updatedAt-this.watch.get(a.id).updatedAt:a.title.localeCompare(b.title,'zh-CN',{numeric:true})||a.id.localeCompare(b.id));
+  return {items:items.slice(page*60,(page+1)*60).map(i=>({...publicItem(i,this.state.favorites),...(!readOnly?{watch:this.watch.get(i.id)}:{})})),total:items.length,next:(page+1)*60<items.length?page+1:null};
  }
  async add(kind){if(!['all','music','video'].includes(kind))throw Error('媒体库类型无效');const root=await this.context.host('dialog.directory');if(!root)return this.libraries();const old=this.state.libraries.find(l=>l.id===root.id);if(old){old.kind=kind;old.enabled=true;}else this.state.libraries.push({id:root.id,name:root.name,kind,enabled:true});await this.save();this.start();return this.libraries();}
  async change(id,enabled){const library=this.state.libraries.find(l=>l.id===id);if(!library||typeof enabled!=='boolean')throw Error('媒体库无效');this.cancel();library.enabled=enabled;this.revision++;await this.save();if(enabled)this.start();return this.libraries();}

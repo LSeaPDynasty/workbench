@@ -1,6 +1,8 @@
 const {Catalog}=require('./catalog.cjs'),{MediaServer}=require('./server.cjs'),fs=require('node:fs/promises'),path=require('node:path');
 exports.create=async context=>{const catalog=new Catalog(context);await catalog.init();const server=new MediaServer(catalog,context);let closing=false;return {
  async request(method,args){if(closing)throw Error('媒体后台已停止');switch(method){
+  case 'watch.get':{const item=catalog.item(args[0]);await catalog.watch.tail;return catalog.watch.get(item.id);}
+  case 'watch.set':{const item=catalog.item(args[0]);const value=await catalog.watch.set(item.id,args[1]);catalog.revision++;return value;}
   case 'libraries':return catalog.libraries();
   case 'list':return catalog.list(args[0]);
   case 'cover':{const item=catalog.item(args[0]);if(!item.hasCover)return null;const {file,filename}=await catalog.resolve(args[0],'cover');try{const info=await file.stat();if(!info.isFile()||info.size>256*1024)return null;const buffer=Buffer.alloc(256*1024+1);let total=0;while(total<buffer.length){const {bytesRead}=await file.read(buffer,total,buffer.length-total,null);if(!bytesRead)break;total+=bytesRead;}if(total>256*1024)return null;const mime={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.extname(filename).toLowerCase()];return mime?'data:'+mime+';base64,'+buffer.subarray(0,total).toString('base64'):null;}finally{await file.close();}}
@@ -23,5 +25,5 @@ exports.create=async context=>{const catalog=new Catalog(context);await catalog.
   case 'share.stop':await server.stop(true);return server.info();
   default:throw Error('未知媒体操作');
  }},
- async dispose(){closing=true;catalog.cancel();await server.dispose();await catalog.tail;}
+ async dispose(){closing=true;catalog.cancel();await server.dispose();await catalog.tail;await catalog.watch.tail;}
 };};

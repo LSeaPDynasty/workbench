@@ -26,3 +26,20 @@ dialog{color:var(--color-text);background:var(--media-bg);border:1px solid var(-
 .media-type{display:flex;align-items:center;gap:var(--space-1);position:absolute;top:var(--space-2);left:var(--space-2);z-index:2;font-size:10px;padding:var(--space-1) var(--space-2);background:var(--media-bg);color:var(--color-text);border-radius:var(--radius-control)}.media-type .icon{width:12px;height:12px}.list .media-type{display:none}
 
 .track-menu{position:fixed;inset:auto;margin:0;width:192px;padding:var(--space-1);background:var(--media-bg);color:var(--color-text);border:1px solid var(--media-line);border-radius:var(--radius-panel);box-shadow:var(--media-cover-shadow)}.track-menu:popover-open{display:flex;flex-direction:column}.track-menu button{border:0;border-radius:var(--radius-control);font-size:12px;justify-content:flex-start;padding:var(--space-3);gap:var(--space-3)}.track-menu .icon{width:16px;height:16px}.track-menu .danger{color:var(--color-danger)}.collection-header h1{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+
+/* 影视浏览：清晰片名与观看状态，视频画面不叠加模糊。 */
+:root{--media-video-card:240px;--media-film-heading:28px}
+.video-library .collection-header{min-height:0;padding:var(--space-6);background:var(--glass-panel);border:1px solid var(--glass-edge);backdrop-filter:blur(var(--glass-blur));border-radius:var(--glass-radius);box-shadow:var(--glass-shadow)}
+.video-library .collection-art,.video-library .collection-info .eyebrow{display:none}
+.video-library .collection-header h1{font-size:var(--media-film-heading)}
+.video-library .grid:not(.list){grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--media-video-card)),1fr))}
+.video-library .card h3{font-size:14px}
+.art progress{position:absolute;bottom:0;left:0;width:100%;height:4px;border:0;z-index:3;appearance:none}
+.art progress::-webkit-progress-bar{background:var(--color-border)}
+.art progress::-webkit-progress-value{background:var(--color-accent)}
+#watch-filter{font-size:12px;padding:var(--space-2);max-width:150px}
+.video-library .grid.videos .art{aspect-ratio:16/9}
+.video-library .grid.list .art{aspect-ratio:1}
+@media(prefers-reduced-transparency:reduce){.video-library .collection-header{backdrop-filter:none;background:var(--media-panel)}}
+
+.video-library .side-section:has(#playlists){display:none}
