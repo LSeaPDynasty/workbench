@@ -175,6 +175,39 @@ function tunnel(proxy, host, port, timeout) {
   });
 }
 
+// CONNECT 只建立了明文隧道，https.request 需要已握手的 TLSSocket，否则会把明文写进 443。
+function secure(socket, hostname, timeout) {
+  return new Promise((resolve, reject) => {
+    const secureSocket = tls.connect({
+      socket,
+      servername: hostname,
+      ALPNProtocols: ['http/1.1'],
+      rejectUnauthorized: true,
+    });
+    const timer = setTimeout(() => {
+      secureSocket.destroy();
+      reject(Object.assign(failure('TLS 握手超时'), { viaProxy: true }));
+    }, timeout);
+    secureSocket.once('secureConnect', () => {
+      clearTimeout(timer);
+      secureSocket.removeAllListeners('error');
+      resolve(secureSocket);
+    });
+    secureSocket.once('error', error => {
+      clearTimeout(timer);
+      secureSocket.destroy();
+      reject(Object.assign(failure('TLS 握手失败'), { viaProxy: true, detail: (error && error.code) || '' }));
+    });
+  });
+}
+
+// 已经握过手的 TLS socket 要交给 http.Agent 直接复用，不能再让 https 模块包一层 TLS。
+function agentOf(socket) {
+  const agent = new http.Agent({ keepAlive: false, maxSockets: 1 });
+  agent.createConnection = () => socket;
+  return agent;
+}
+
 function requestOnce(target, headers, proxy, timeout, maxBytes, connection, address) {
   const transport = (message, error) => Object.assign(failure(message), {
     transport: true,
@@ -182,10 +215,18 @@ function requestOnce(target, headers, proxy, timeout, maxBytes, connection, addr
   });
   return new Promise((resolve, reject) => {
     let settled = false;
+    const proxyAgent = connection ? agentOf(connection) : null;
     const done = (error, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (proxyAgent) {
+        try {
+          proxyAgent.destroy();
+        } catch {
+          // 忽略清理失败
+        }
+      }
       if (error) reject(error);
       else resolve(value);
     };
@@ -193,16 +234,23 @@ function requestOnce(target, headers, proxy, timeout, maxBytes, connection, addr
       done(transport('图片请求超时', { code: 'TIMEOUT' }));
       request.destroy();
     }, timeout);
-    const request = https.request({
+    // 走代理时 socket 已经握完 TLS，再交给 https 会被二次握手，所以用 http 模块写语义。
+    const transportModule = connection ? http : https;
+    // setHost: false 下必须自带 Host 头，否则源站返回 400。
+    const outgoing = { ...headers };
+    for (const name of Object.keys(outgoing)) {
+      if (name.toLowerCase() === 'host') delete outgoing[name];
+    }
+    outgoing.host = target.hostname;
+    const request = transportModule.request({
       host: target.hostname,
       port: 443,
       path: target.pathname + target.search,
       method: 'GET',
-      headers,
-      agent: false,
-      servername: target.hostname,
-      ...(address ? { lookup: pinnedLookup(address) } : {}),
-      ...(connection ? { createConnection: () => connection } : {}),
+      headers: outgoing,
+      agent: proxyAgent || false,
+      setHost: false,
+      ...(connection ? {} : { servername: target.hostname, ...(address ? { lookup: pinnedLookup(address) } : {}) }),
     }, response => {
       const chunks = [];
       let size = 0;
@@ -240,7 +288,8 @@ async function fetchImage({ url, headers, proxy, timeout = 20000, maxBytes = MAX
   if (!publicHost(target.hostname)) throw failure('图片地址无效');
   let response;
   try {
-    const connection = proxy ? await tunnel(proxy, target.hostname, 443, Math.min(timeout, 15000)) : null;
+    const raw = proxy ? await tunnel(proxy, target.hostname, 443, Math.min(timeout, 15000)) : null;
+    const connection = raw ? await secure(raw, target.hostname, Math.min(timeout, 15000)) : null;
     const address = connection ? null : await resolvePublic(target.hostname);
     response = await requestOnce(target, headers, proxy, timeout, maxBytes, connection, address);
   } catch (error) {
@@ -260,6 +309,19 @@ async function fetchImage({ url, headers, proxy, timeout = 20000, maxBytes = MAX
   }
   if (response.status !== 200) throw failure(`图片获取失败（HTTP ${response.status}）`);
   return response;
+}
+
+function sendPlaceholder(res) {
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(200, {
+    'Content-Type': 'image/svg+xml',
+    'Content-Length': PLACEHOLDER.length,
+    'Cache-Control': FAIL_CACHE,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Park-Placeholder': '1',
+  });
+  res.end(PLACEHOLDER);
 }
 
 function send(res, status, type, body, cache) {
@@ -502,7 +564,7 @@ async function startMediaService(options = {}) {
       if (!value || value.ok !== true) {
         stats.failures++;
         stats.lastError = '延迟解析图片失败';
-        send(res, 200, 'image/svg+xml', PLACEHOLDER, FAIL_CACHE);
+        sendPlaceholder(res);
         return;
       }
       const resolved = value.value || {};
@@ -575,7 +637,7 @@ async function startMediaService(options = {}) {
     const type = String(response.headers['content-type'] || '').toLowerCase();
     if (!type.startsWith('image/')) {
       stats.failures++;
-      stats.lastError = '图片返回非图片内容';
+      stats.lastError = `图片返回非图片内容${type ? `（${type}）` : ''}`;
       send(res, 200, 'image/svg+xml', PLACEHOLDER, FAIL_CACHE);
       return;
     }
@@ -621,7 +683,8 @@ async function startMediaService(options = {}) {
     if (target.protocol !== 'https:') return { connection: null, address: null };
     if (proxy && !proxyBad) {
       try {
-        return { connection: await tunnel(proxy, target.hostname, 443, 8000), address: null };
+        const raw = await tunnel(proxy, target.hostname, 443, 8000);
+        return { connection: await secure(raw, target.hostname, 8000), address: null };
       } catch (error) {
         proxyBad = true;
         inform('[media] 代理不可用，视频改为直连：' + (error && error.message));
@@ -651,25 +714,40 @@ async function startMediaService(options = {}) {
   }
 
   function sendVideo({ target, headers, method, connection, address, req, res }) {
-    const secure = target.protocol === 'https:';
-    const transport = secure ? https : http;
+    const isTls = target.protocol === 'https:';
+    const proxyAgent = connection && isTls ? agentOf(connection) : null;
+    const transport = proxyAgent || !isTls ? http : https;
+    const outgoing = { ...headers };
+    if (proxyAgent) {
+      for (const name of Object.keys(outgoing)) {
+        if (name.toLowerCase() === 'host') delete outgoing[name];
+      }
+      outgoing.host = target.hostname;
+    }
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = value => {
         if (settled) return;
         settled = true;
+        if (proxyAgent) {
+          try {
+            proxyAgent.destroy();
+          } catch {
+            // 忽略清理失败
+          }
+        }
         resolve(value || { done: true });
       };
       const request = transport.request({
         host: target.hostname,
-        port: target.port || (secure ? 443 : 80),
+        port: target.port || (isTls ? 443 : 80),
         path: target.pathname + target.search,
         method,
-        headers,
-        agent: false,
-        ...(secure ? { servername: target.hostname } : {}),
-        ...(address ? { lookup: pinnedLookup(address) } : {}),
-        ...(connection ? { createConnection: () => connection } : {}),
+        headers: outgoing,
+        agent: proxyAgent || false,
+        setHost: !proxyAgent,
+        ...(proxyAgent || !isTls ? {} : { servername: target.hostname }),
+        ...(proxyAgent ? {} : (address ? { lookup: pinnedLookup(address) } : {})),
       }, response => {
         const status = response.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {

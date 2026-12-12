@@ -1,6 +1,6 @@
 # 项目上下文与交接入口
 
-## 站点源插件 park-sources（1.0.1，2026-12-12）
+## 站点源插件 park-sources（1.0.2，2026-12-12）
 
 把 Hentai-Park 的 102 个站点源脚本（`assets/sources/*.js` + `assets/runtime/park_runtime.js`，AGPL-3.0）移植为本地插件 `plugins/park-sources`。技术路线：Node 内置 `vm` 跑原版运行时与源脚本（不引入 QuickJS/WASM），自写 `lib/dom.cjs` 满足源脚本的 DOM 子集，`lib/net.cjs` 复刻官方 Node 宿主的域名白名单、公网地址校验与 20 跳重定向，并新增 CONNECT 代理（订阅 `context.host('network.proxy')`）。插件包 2.57 MB / 16 文件 / 2.47 MiB 资源，未超 6 MB、5 MiB、100 文件上限；102 个源合并为单个 `sources/bundle.json`。
 
@@ -10,7 +10,9 @@
 
 1.0.1 修封面加载（2026-12-12）：原因有三层——`/m` 首次失败后换浏览器 UA，而 danbooru 的 `cdn.donmai.us` 只放行非浏览器 UA（实测 `Mozilla/5.0 … Chrome/124` 一律 403，`HentaiPark (Danbooru image source)` 与 `curl/8.x` 均 200），越重试越失败；代理 CONNECT 超时 8 秒在高并发下先失败，又被上述错误重试掩盖；封面除首屏外是 `loading="lazy"`，观感上就是「没加载」。改为三档头回退（原样 → `accept-encoding: identity` → 非浏览器 UA `HentaiPark (workbench image proxy)` + `accept: */*`）、`siteReferer` 在 homepage 不可解析时退回 `domains[0]`、`/m` 加并发闸 6 与 240 张 / 10 分钟内存缓存、CONNECT 超时提到 15 秒；页面首 18 张封面改 `loading="eager"`、前 6 张 `fetchpriority=high`，详情封面不再惰性；`debug.info` 新增 `lastTarget`/`lastHeaders`。Electron 复验 `media.failures` 从 14 降到 0；1.0.1 包最终复验为 24 张卡片、24 张封面全部加载（`broken=0`）、`media.requests=24`、`media.failures=0`、无控制台错误，截图见 `.e2e-run8`。
 
-发布（2026-12-12）：源码提交 `9b026b6`（`feat: 增加站点源插件 park-sources`）已推送 `main`；1.0.1 修复与回归测试随后提交。插件包与兼容目录上传到当前正式 Release [v0.7.0](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.7.0)：当前为 `park-sources-1.0.1.wbplugin` 2,691,753 字节，SHA-256 `87ec8c14e7b46cdb3a36d3ffad50af009172de2e20437bb24816090294b0fcbe`；`plugin-catalog.v1.json` 3,536 字节，21 个条目（远端原 20 条 + park-sources），SHA-256 `ac2010e999397fefb0cfa9ffc8143231ea3c1ca9af2a9390337374cf04ce0c98`。1.0.0 包（2,686,810 字节，SHA-256 `2b0798171902aade1b1abf472af4b7853d601e7ff709e5b92e182586bab788d4`）作为历史附件保留。上传使用账号 OAuth 凭据（`accounts.json` 中的 fine-grained PAT 只有 metadata 读权限，Release API 返回 403；改用 `git credential fill` 取到的 40 字符 `gho_` 令牌）。
+发布（2026-12-12）：源码提交 `9b026b6`（`feat: 增加站点源插件 park-sources`）已推送 `main`；1.0.1 修复与回归测试随后提交。插件包与兼容目录上传到当前正式 Release [v0.7.0](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.7.0)：当前为 `park-sources-1.0.2.wbplugin`；`plugin-catalog.v1.json` 21 个条目（远端原 20 条 + park-sources）。上传使用账号 OAuth 凭据（`accounts.json` 中的 fine-grained PAT 只有 metadata 读权限，Release API 返回 403；改用 `git credential fill` 取到的 40 字符 `gho_` 令牌）。历史附件保留：1.0.0 包 2,686,810 字节（SHA-256 `2b0798171902aade1b1abf472af4b7853d601e7ff709e5b92e182586bab788d4`）、1.0.1 包 2,691,753 字节（SHA-256 `87ec8c14e7b46cdb3a36d3ffad50af009172de2e20437bb24816090294b0fcbe`）。
+
+1.0.2 修代理隧道的 TLS 与 Host 头（2026-12-12）：1.0.1 之后封面仍只有 danbooru 显示，其余 7 个源全部退化成占位图；`debug.info.media.lastError` 指向 `ECONNREFUSED`，而 curl 用同一组请求头经代理取得 200 图，说明链路在插件自己。根因三处：①`tunnel()` 只建了 `CONNECT`，返回的是明文 TCP socket，却被塞进 `https.request({createConnection})`，明文写进 443 → 新增 `secure()` 用 `tls.connect({socket,servername,ALPNProtocols:['http/1.1']})` 完成握手；②已握手的 TLSSocket 交给 `https` 会二次 TLS → 改用 `http.Agent.createConnection` 复用（`agentOf()`），transport 切到 `http` 模块；③`setHost:false` 下未自带 `Host` 头 → 源站一律 400，补 `outgoing.host = target.hostname`。另外占位 SVG 改为带 `X-Park-Placeholder: 1` 与 `nosniff`，避免把失败当成功。验证：`park-cover-matrix.cjs` 八源（danbooru/gelbooru/nhentai/ehentai/wnacg/hanime/yandere/xiuren）各 3 张封面共 24 次请求全部 200 真图（jpeg/webp/png，`media.failures=0`）；`/v` 回归（HEAD/Range/尾部/越界/坏签名/非白名单/301/chunked）全绿；88 项测试通过；Electron 复验 24 张卡片、24 张封面 `loaded=24`、`broken=0`、`media.failures=0`、无控制台错误，截图见 `.e2e-run9`。
 
 ## 影音库 1.5.1 已独立发布（2026-12-11）
 

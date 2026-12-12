@@ -139,7 +139,7 @@ Page（统一结构，源返回值就地映射）：
 封面必须是 `media.url` 生成的本地地址，不要直接回传远端 URL。
 
 `backend/media.cjs`：`http.createServer` 绑 `127.0.0.1:0`（随机端口），路由
-`GET /m?...`（图片代理，带 `imageHeaders`，缺 Referer 时补站点 origin（homepage 解析失败退回 `domains[0]`）；请求并发闸 6、成功结果内存缓存 240 张 / 10 分钟；被 CDN 拒绝时按三档头重试：原样 → 加 `accept-encoding: identity` → 换非浏览器 UA `HentaiPark (workbench image proxy)` + `accept: */*`（danbooru 一类 CDN 只放行非浏览器 UA，浏览器 UA 直接 403）；仍失败返回占位 SVG 并把 `lastTarget`/`lastHeaders` 记进 `debug.info`。成功响应 `cache-control: max-age=86400`，校验 `k` 与 `u` 域名白名单）、
+`GET /m?...`（图片代理，带 `imageHeaders`，缺 Referer 时补站点 origin（homepage 解析失败退回 `domains[0]`）；请求并发闸 6、成功结果内存缓存 240 张 / 10 分钟（失败不入缓存）；走代理时先 `CONNECT` 再 `tls.connect({socket,servername})` 完成握手，用 `http.Agent.createConnection` 复用已握手的 TLS socket（不能交回 `https`，否则二次握手），并显式发送 `Host` 头（`setHost:false` 下缺失会被源站判 400）；被 CDN 拒绝时按三档头重试：原样 → 加 `accept-encoding: identity` → 换非浏览器 UA `HentaiPark (workbench image proxy)` + `accept: */*`（danbooru 一类 CDN 只放行非浏览器 UA，浏览器 UA 直接 403）；仍失败返回占位 SVG（带 `X-Park-Placeholder: 1`、`nosniff`，便于区分真图）并把 `lastTarget`/`lastHeaders` 记进 `debug.info`。成功响应 `cache-control: max-age=86400`，校验 `k` 与 `u` 域名白名单）、
 `GET /v?...`（视频流式代理，透传 Range/HEAD 与 206，4 GiB 上限）、
 `GET /reader`（读 `reader/index.html` 返回 `text/html`，CSP 只允许自身）、
 `GET /reader/*`（静态 JS/CSS）、`GET /health`。所有响应加 no-store 的 404 兜底。
