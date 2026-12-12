@@ -32,7 +32,11 @@ app.whenReady().then(async () => {
   T('ready');
   const registry = new Registry(path.join(tmp, 'plugins-v1'));
   await registry.init();
-  const pkg = JSON.parse(await fsp.readFile(path.join(__dirname, '..', 'plugin-packages', `${PLUGIN_ID}-1.0.0.wbplugin`), 'utf8'));
+  const packages = (await fsp.readdir(path.join(__dirname, '..', 'plugin-packages')))
+    .filter((name) => name.startsWith(`${PLUGIN_ID}-`) && name.endsWith('.wbplugin'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const pkgFile = packages[packages.length - 1];
+  const pkg = JSON.parse(await fsp.readFile(path.join(__dirname, '..', 'plugin-packages', pkgFile), 'utf8'));
   await registry.install(pkg);
   const entry = registry.get(PLUGIN_ID);
   T('installed ' + entry.entry);
@@ -123,24 +127,46 @@ app.whenReady().then(async () => {
     return target.textContent.trim();
   })()`).catch(() => null);
   T('clicked ' + clicked);
-  await new Promise((resolve) => setTimeout(resolve, 6000));
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  // 滚动两屏触底，让惰性图片进入视口后再统计，避免把“还没开始请求”当成失败。
+  for (const ratio of [0.5, 1]) {
+    await win.webContents.executeJavaScript(`(() => {
+      const pane = document.querySelector('.main') || document.scrollingElement;
+      if (pane) pane.scrollTop = pane.scrollHeight * ${ratio};
+    })()`).catch(() => null);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  await win.webContents.executeJavaScript(`(() => {
+    const pane = document.querySelector('.main') || document.scrollingElement;
+    if (pane) pane.scrollTop = 0;
+  })()`).catch(() => null);
+  await new Promise((resolve) => setTimeout(resolve, 2000));
 
-  const after = await win.webContents.executeJavaScript(`(() => {
-    const images = [...document.querySelectorAll('.card img, .detail-cover img')];
-    const loaded = images.filter((img) => img.complete && img.naturalWidth > 0);
-    const broken = images.filter((img) => img.complete && img.naturalWidth === 0);
-    const first = images[0];
-    return {
-      cards: document.querySelectorAll('.card').length,
-      titles: [...document.querySelectorAll('.card-title')].slice(0, 3).map((n) => n.textContent.trim()),
-      images: images.length,
-      loaded: loaded.length,
-      broken: broken.length,
-      firstSrc: first ? first.src.slice(0, 90) : null,
-      status: (document.querySelector('.status')?.textContent || '').trim().slice(0, 200),
-      tabs: [...document.querySelectorAll('.tab')].map((n) => n.textContent.trim()),
-    };
-  })()`).catch((error) => ({ error: error.message }));
+  // 图片是惰性加载 + 代理拉取，统计要等它稳定下来，否则会把“还在传”算成没加载。
+  let after = null;
+  let previous = '';
+  for (let round = 0; round < 24; round += 1) {
+    after = await win.webContents.executeJavaScript(`(() => {
+      const images = [...document.querySelectorAll('.card img, .detail-cover img')];
+      const loaded = images.filter((img) => img.complete && img.naturalWidth > 0);
+      const broken = images.filter((img) => img.complete && img.naturalWidth === 0);
+      const first = images[0];
+      return {
+        cards: document.querySelectorAll('.card').length,
+        titles: [...document.querySelectorAll('.card-title')].slice(0, 3).map((n) => n.textContent.trim()),
+        images: images.length,
+        loaded: loaded.length,
+        broken: broken.length,
+        firstSrc: first ? first.src.slice(0, 90) : null,
+        status: (document.querySelector('.status')?.textContent || '').trim().slice(0, 200),
+        tabs: [...document.querySelectorAll('.tab')].map((n) => n.textContent.trim()),
+      };
+    })()`).catch((error) => ({ error: error.message }));
+    const signature = `${after.loaded}|${after.images}|${after.broken}`;
+    if (signature === previous && round > 3) break;
+    previous = signature;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
   T('measured');
 
   const shot = path.join(tmp, 'park-sources.png');
@@ -155,6 +181,8 @@ app.whenReady().then(async () => {
   await backend.shutdown().catch(() => {});
   app.exit(after && after.cards > 0 && after.loaded > 0 ? 0 : 1);
 }).catch((error) => {
+  T('FAILED ' + error.message);
+  try { fs.writeFileSync(path.join(tmp, 'error.json'), JSON.stringify({ stage: report.stage, error: error.message, stack: String(error.stack).split('\n').slice(0, 6) }, null, 2)); } catch {}
   console.log('PARK_E2E ' + JSON.stringify({ stage: 'failed', error: error.message, stack: String(error.stack).split('\n').slice(0, 4) }));
   app.exit(1);
 });

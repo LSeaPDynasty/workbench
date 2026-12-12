@@ -240,7 +240,7 @@ async function fetchImage({ url, headers, proxy, timeout = 20000, maxBytes = MAX
   if (!publicHost(target.hostname)) throw failure('图片地址无效');
   let response;
   try {
-    const connection = proxy ? await tunnel(proxy, target.hostname, 443, Math.min(timeout, 8000)) : null;
+    const connection = proxy ? await tunnel(proxy, target.hostname, 443, Math.min(timeout, 15000)) : null;
     const address = connection ? null : await resolvePublic(target.hostname);
     response = await requestOnce(target, headers, proxy, timeout, maxBytes, connection, address);
   } catch (error) {
@@ -301,13 +301,23 @@ async function startMediaService(options = {}) {
     return expected.length === given.length && timingSafeEqual(expected, given);
   }
 
-  function domainsOf(key) {
+  // host.manifest 是异步的：按 key 缓存，避免每张图片都重新问一次。
+  const manifestCache = new Map();
+
+  async function manifestFor(key) {
+    if (manifestCache.has(key)) return manifestCache.get(key);
     let manifest = null;
     try {
-      manifest = manifestOf ? manifestOf(key) : null;
+      manifest = manifestOf ? await manifestOf(key) : null;
     } catch {
       manifest = null;
     }
+    const value = manifest && typeof manifest === 'object' ? manifest : null;
+    if (value) manifestCache.set(key, value);
+    return value;
+  }
+
+  function domainsOf(manifest) {
     if (!manifest) return null;
     const domains = new Set();
     const add = value => {
@@ -328,30 +338,23 @@ async function startMediaService(options = {}) {
   }
 
   const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+  // 部分图片 CDN（danbooru 一类）只放行非浏览器 UA，浏览器 UA 直接 403。
+  const PARK_UA = 'HentaiPark (workbench image proxy)';
 
-  function siteReferer(key) {
-    let manifest = null;
-    try {
-      manifest = manifestOf ? manifestOf(key) : null;
-    } catch {
-      manifest = null;
-    }
+  function siteReferer(manifest) {
     const homepage = manifest && typeof manifest.homepage === 'string' ? manifest.homepage : '';
     try {
       const origin = homepage ? new URL(homepage).origin : '';
-      return origin && origin !== 'null' ? origin + '/' : '';
+      if (origin && origin !== 'null') return origin + '/';
     } catch {
-      return '';
+      // homepage 不可解析时退回声明域名
     }
+    const domains = manifest && Array.isArray(manifest.domains) ? manifest.domains : [];
+    const domain = domains.find(item => typeof item === 'string' && /^[a-z0-9.-]+$/i.test(item));
+    return domain ? 'https://' + domain + '/' : '';
   }
 
-  function imageHeadersOf(key, extra) {
-    let manifest = null;
-    try {
-      manifest = manifestOf ? manifestOf(key) : null;
-    } catch {
-      manifest = null;
-    }
+  function imageHeadersOf(manifest, extra) {
     const headers = {};
     const merge = source => {
       if (!source || typeof source !== 'object') return;
@@ -365,7 +368,7 @@ async function startMediaService(options = {}) {
     merge(manifest?.imageHeaders);
     merge(extra);
     if (!Object.keys(headers).some(name => name.toLowerCase() === 'referer')) {
-      const referer = siteReferer(key);
+      const referer = siteReferer(manifest);
       if (referer) headers.referer = referer;
     }
     return headers;
@@ -424,6 +427,56 @@ async function startMediaService(options = {}) {
     return entry;
   }
 
+  // 图片并发闸：clash 一类本地代理和 CDN 都对几十个并发敏感，超时后重试更容易连锁失败。
+  // 最近取到的图留在内存里，滚动回去或重新进列表不再重复请求。
+  const IMAGE_PARALLEL = 6;
+  const IMAGE_CACHE_LIMIT = 240;
+  const IMAGE_CACHE_TTL = 10 * 60 * 1000;
+  const imageCache = new Map();
+  let imageRunning = 0;
+  const imageQueue = [];
+
+  function imageSlot(task) {
+    return new Promise((resolve, reject) => {
+      const release = () => {
+        const next = imageQueue.shift();
+        if (next) next();
+      };
+      const start = () => {
+        imageRunning++;
+        Promise.resolve().then(task).then(
+          value => {
+            imageRunning--;
+            release();
+            resolve(value);
+          },
+          error => {
+            imageRunning--;
+            release();
+            reject(error);
+          },
+        );
+      };
+      if (imageRunning < IMAGE_PARALLEL) start();
+      else imageQueue.push(start);
+    });
+  }
+
+  function imageCached(cacheKey) {
+    const hit = imageCache.get(cacheKey);
+    if (!hit) return null;
+    if (hit.expires < Date.now()) {
+      imageCache.delete(cacheKey);
+      return null;
+    }
+    return hit;
+  }
+
+  function imageRemember(cacheKey, entry) {
+    if (imageCache.size >= IMAGE_CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value);
+    imageCache.set(cacheKey, { type: entry.type, body: entry.body, expires: Date.now() + IMAGE_CACHE_TTL });
+  }
+
   async function serveImage(key, u, h, r, res) {
     stats.images++;
     let target = '';
@@ -470,7 +523,8 @@ async function startMediaService(options = {}) {
       text(res, 403, '图片地址不允许');
       return;
     }
-    const declared = domainsOf(key);
+    const manifest = await manifestFor(key);
+    const declared = domainsOf(manifest);
     if (declared && declared.size && !inDomains(parsed.hostname, [...declared])) stats.foreign++;
     let given = null;
     if (h) {
@@ -480,7 +534,13 @@ async function startMediaService(options = {}) {
         given = null;
       }
     }
-    const headers = imageHeadersOf(key, { ...(given && typeof given === 'object' ? given : {}), ...(extra || {}) });
+    const headers = imageHeadersOf(manifest, { ...(given && typeof given === 'object' ? given : {}), ...(extra || {}) });
+    const cacheKey = key + '\n' + target + '\n' + JSON.stringify(headers);
+    const cachedImage = imageCached(cacheKey);
+    if (cachedImage) {
+      send(res, 200, cachedImage.type, cachedImage.body, IMAGE_CACHE);
+      return;
+    }
     const attempt = used => fetchImage({
       url: target,
       headers: used,
@@ -490,17 +550,27 @@ async function startMediaService(options = {}) {
         inform('[media] 代理不可用，改为直连：' + (error && error.message));
       },
     });
-    let response;
-    try {
-      response = await attempt(headers);
-    } catch (firstError) {
-      // 站点自带 UA 可能被图片 CDN 的防护拦截，换浏览器 UA + 站点 Referer 再试一次。
-      const fallback = { ...headers, 'user-agent': BROWSER_UA };
-      if (!fallback.referer && !fallback.Referer) {
-        const referer = siteReferer(key);
-        if (referer) fallback.referer = referer;
+    const variants = [
+      headers,
+      { ...headers, 'accept-encoding': 'identity' },
+      { ...headers, 'user-agent': PARK_UA, accept: '*/*', 'accept-encoding': 'identity' },
+    ];
+    let response = null;
+    let firstError = null;
+    for (let index = 0; index < variants.length; index += 1) {
+      try {
+        response = await imageSlot(() => attempt(variants[index]));
+        break;
+      } catch (error) {
+        if (!firstError) firstError = error;
+        if (index < variants.length - 1) await new Promise(resolve => setTimeout(resolve, 250));
       }
-      response = await attempt(fallback).catch(() => { throw firstError; });
+    }
+    if (!response) {
+      // 保留诊断信息，便于 debug.info 定位是哪个地址、哪组头被拒。
+      stats.lastTarget = target;
+      stats.lastHeaders = headers;
+      throw firstError || failure('图片获取失败');
     }
     const type = String(response.headers['content-type'] || '').toLowerCase();
     if (!type.startsWith('image/')) {
@@ -509,6 +579,7 @@ async function startMediaService(options = {}) {
       send(res, 200, 'image/svg+xml', PLACEHOLDER, FAIL_CACHE);
       return;
     }
+    imageRemember(cacheKey, { type, body: response.body });
     send(res, 200, type, response.body, IMAGE_CACHE);
   }
 
@@ -526,7 +597,8 @@ async function startMediaService(options = {}) {
       text(res, 403, '视频地址不允许');
       return;
     }
-    const declared = domainsOf(key);
+    const manifest = await manifestFor(key);
+    const declared = domainsOf(manifest);
     if (declared && declared.size && !inDomains(parsed.hostname, [...declared])) {
       stats.foreign++;
       text(res, 403, '视频地址不在站点域名内');
@@ -540,7 +612,7 @@ async function startMediaService(options = {}) {
         given = null;
       }
     }
-    const headers = imageHeadersOf(key, { ...(given && typeof given === 'object' ? given : {}), accept: 'video/*,*/*;q=0.8' });
+    const headers = imageHeadersOf(manifest, { ...(given && typeof given === 'object' ? given : {}), accept: 'video/*,*/*;q=0.8' });
     if (typeof req.headers.range === 'string' && req.headers.range) headers.range = req.headers.range.slice(0, 200);
     await streamVideo({ target: parsed, headers, method: req.method === 'HEAD' ? 'HEAD' : 'GET', req, res });
   }

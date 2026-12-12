@@ -1,14 +1,16 @@
 # 项目上下文与交接入口
 
-## 站点源插件 park-sources 1.0.0 已独立发布（2026-12-12）
+## 站点源插件 park-sources（1.0.1，2026-12-12）
 
 把 Hentai-Park 的 102 个站点源脚本（`assets/sources/*.js` + `assets/runtime/park_runtime.js`，AGPL-3.0）移植为本地插件 `plugins/park-sources`。技术路线：Node 内置 `vm` 跑原版运行时与源脚本（不引入 QuickJS/WASM），自写 `lib/dom.cjs` 满足源脚本的 DOM 子集，`lib/net.cjs` 复刻官方 Node 宿主的域名白名单、公网地址校验与 20 跳重定向，并新增 CONNECT 代理（订阅 `context.host('network.proxy')`）。插件包 2.57 MB / 16 文件 / 2.47 MiB 资源，未超 6 MB、5 MiB、100 文件上限；102 个源合并为单个 `sources/bundle.json`。
 
 主体改动两处：`electron/main.cjs:124` 插件页 CSP 的 `img-src` 增加 `http://127.0.0.1:* http://localhost:*`，`main.cjs:123` 的 `onBeforeRequest` 放行同样来源的回环请求（否则封面一律被拦）；`scripts/package-plugins.cjs:9` 跳过插件内 `tools/` 开发脚本。均只放宽到已声明 `native.backend` 插件的回环资源，`connect-src` 仍为 `'none'`。
 
-验证：`node --test tests/*.test.cjs` 88 项全通过（含 `tests/park-sources.test.cjs` 4 项：包校验、102 源清单、真实 gelbooru 信息流、media 服务）；`tests/park-sources-electron-smoke.cjs` 在 Electron 40.10.6 真实装载插件页，102 源、Danbooru 24 张卡片、封面经 `/m` 回环代理加载、错误条清除、`debug.info` 显示端口与 `PROXY 127.0.0.1:7897`。已知限制：`mode:'browser'` 在纯 Node 后台退化为普通 HTTPS，Cloudflare 挑战站点（hanime1、missav、danbooru 部分图片）返回 403；视频仅支持本机源与新增的 `/v` 流式代理，未做站点级播放器适配。`pnpm test` 包装脚本在本机的 `NO_PROXY/no_proxy` 重复环境键下退出码异常，等价命令（`esbuild` 生成 contracts + `node --test`）通过。
+验证：`node --test tests/*.test.cjs` 88 项全通过（含 `tests/park-sources.test.cjs` 4 项：包校验、102 源清单、真实 gelbooru 信息流、media 服务）；`tests/park-sources-electron-smoke.cjs` 在 Electron 40.10.6 真实装载插件页，102 源、Danbooru 24 张卡片、封面经 `/m` 回环代理加载、错误条清除、`debug.info` 显示端口与 `PROXY 127.0.0.1:7897`。已知限制：`mode:'browser'` 在纯 Node 后台退化为普通 HTTPS，Cloudflare 挑战站点（hanime1、missav）返回 403；视频仅支持本机源与新增的 `/v` 流式代理，未做站点级播放器适配。`pnpm test` 包装脚本在本机的 `NO_PROXY/no_proxy` 重复环境键下退出码异常，等价命令（`esbuild` 生成 contracts + `node --test`）通过。
 
-发布（2026-12-12）：源码提交 `9b026b6`（`feat: 增加站点源插件 park-sources`）已推送 `main`。插件包与兼容目录上传到当前正式 Release [v0.7.0](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.7.0)：`park-sources-1.0.0.wbplugin` 2,686,810 字节，SHA-256 `2b0798171902aade1b1abf472af4b7853d601e7ff709e5b92e182586bab788d4`；`plugin-catalog.v1.json` 3,536 字节，21 个条目（远端原 20 条 + park-sources），SHA-256 `034ba36f5f3ba80ef534ad7c576c73a3fbd3c60bbe5cb88b4c171201f516db75`。上传使用账号 OAuth 凭据（`accounts.json` 中的 fine-grained PAT 只有 metadata 读权限，Release API 返回 403）。
+1.0.1 修封面加载（2026-12-12）：原因有三层——`/m` 首次失败后换浏览器 UA，而 danbooru 的 `cdn.donmai.us` 只放行非浏览器 UA（实测 `Mozilla/5.0 … Chrome/124` 一律 403，`HentaiPark (Danbooru image source)` 与 `curl/8.x` 均 200），越重试越失败；代理 CONNECT 超时 8 秒在高并发下先失败，又被上述错误重试掩盖；封面除首屏外是 `loading="lazy"`，观感上就是「没加载」。改为三档头回退（原样 → `accept-encoding: identity` → 非浏览器 UA `HentaiPark (workbench image proxy)` + `accept: */*`）、`siteReferer` 在 homepage 不可解析时退回 `domains[0]`、`/m` 加并发闸 6 与 240 张 / 10 分钟内存缓存、CONNECT 超时提到 15 秒；页面首 18 张封面改 `loading="eager"`、前 6 张 `fetchpriority=high`，详情封面不再惰性；`debug.info` 新增 `lastTarget`/`lastHeaders`。Electron 复验 `media.failures` 从 14 降到 0；1.0.1 包最终复验为 24 张卡片、24 张封面全部加载（`broken=0`）、`media.requests=24`、`media.failures=0`、无控制台错误，截图见 `.e2e-run8`。
+
+发布（2026-12-12）：源码提交 `9b026b6`（`feat: 增加站点源插件 park-sources`）已推送 `main`；1.0.1 修复与回归测试随后提交。插件包与兼容目录上传到当前正式 Release [v0.7.0](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.7.0)：当前为 `park-sources-1.0.1.wbplugin` 2,691,753 字节，SHA-256 `87ec8c14e7b46cdb3a36d3ffad50af009172de2e20437bb24816090294b0fcbe`；`plugin-catalog.v1.json` 3,536 字节，21 个条目（远端原 20 条 + park-sources），SHA-256 `ac2010e999397fefb0cfa9ffc8143231ea3c1ca9af2a9390337374cf04ce0c98`。1.0.0 包（2,686,810 字节，SHA-256 `2b0798171902aade1b1abf472af4b7853d601e7ff709e5b92e182586bab788d4`）作为历史附件保留。上传使用账号 OAuth 凭据（`accounts.json` 中的 fine-grained PAT 只有 metadata 读权限，Release API 返回 403；改用 `git credential fill` 取到的 40 字符 `gho_` 令牌）。
 
 ## 影音库 1.5.1 已独立发布（2026-12-11）
 

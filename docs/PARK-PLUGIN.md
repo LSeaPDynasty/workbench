@@ -95,7 +95,7 @@ module.exports = { createHost };
 const host = createHost({ bundle, dataDir, proxy, log });   // bundle = 已解析的 sources/bundle.json
 await host.ready();                       // 建 vm context，载入 park_runtime.js
 host.list();                              // [{key,name,version,type,category,homepage,color,description,feeds,rankings,capabilities,account,settings}]
-host.manifest(key);                       // 该源完整 manifest（含 settings 默认值、account）
+host.manifest(key);                       // Promise：该源完整 manifest（含 settings 默认值、account）
 host.invoke(key, method, args);           // Promise<{ok:true,value}|{ok:false,error:{code,message,params}}>
 host.settings(key); host.saveSettings(key, patch);   // 持久化到 dataDir/state/<key>.json
 host.state(key); host.saveState(key, data);
@@ -103,6 +103,7 @@ host.dispose();
 ```
 
 - vm 上下文注入：`global`、`globalThis`、`URL`、`URLSearchParams`、`DOMParser`（来自 `dom.cjs`）、`TextDecoder`、`TextEncoder`、`atob`、`btoa`、`setTimeout/clearTimeout/clearInterval/setInterval`、`queueMicrotask`、`console`（静默）、`crypto`（`randomUUID`）。
+- `host.manifest` 是异步的：`backend/index.cjs` 统一用 `await loadManifest(host, key)`（按 key 缓存，解析失败不缓存，避免把一次失败固化），同步读只用于已缓存回调（`manifestOf(key)`）；`backend/media.cjs` 侧用 `await manifestFor(key)`。同步调用拿到的是 Promise，被 try/catch 吞成 `null`，表现为封面 URL 缺 `h=`、`settings.set` 无类型表、列表选项不归一。
 
 改造自 `hentai-park/tools/source-runner/host.mjs`：`native.request` 走 `lib/net.cjs`，`native.crypto` 用 `node:crypto`（照抄官方 `cryptoOperation` 语义：`randomBytes/uuid/md5Hex/sha256Hex/hmacSha256Hex/digestBytes/aesEcbDecrypt/aesGcmEncrypt/aesGcmDecrypt`），`native.cookies`/`native.persist`/`native.log` 照 `host.mjs` 语义。`invoke` 走 `Park.invoke(key, path, args)` 并直接返回它的 `{ok,value}`。
 
@@ -138,7 +139,7 @@ Page（统一结构，源返回值就地映射）：
 封面必须是 `media.url` 生成的本地地址，不要直接回传远端 URL。
 
 `backend/media.cjs`：`http.createServer` 绑 `127.0.0.1:0`（随机端口），路由
-`GET /m?...`（图片代理，带 `imageHeaders`，缺 Referer 时补站点 origin；被 CDN 拒绝后换浏览器 UA 重试一次，`cache-control: max-age=86400`，校验 `k` 与 `u` 域名白名单）、
+`GET /m?...`（图片代理，带 `imageHeaders`，缺 Referer 时补站点 origin（homepage 解析失败退回 `domains[0]`）；请求并发闸 6、成功结果内存缓存 240 张 / 10 分钟；被 CDN 拒绝时按三档头重试：原样 → 加 `accept-encoding: identity` → 换非浏览器 UA `HentaiPark (workbench image proxy)` + `accept: */*`（danbooru 一类 CDN 只放行非浏览器 UA，浏览器 UA 直接 403）；仍失败返回占位 SVG 并把 `lastTarget`/`lastHeaders` 记进 `debug.info`。成功响应 `cache-control: max-age=86400`，校验 `k` 与 `u` 域名白名单）、
 `GET /v?...`（视频流式代理，透传 Range/HEAD 与 206，4 GiB 上限）、
 `GET /reader`（读 `reader/index.html` 返回 `text/html`，CSP 只允许自身）、
 `GET /reader/*`（静态 JS/CSS）、`GET /health`。所有响应加 no-store 的 404 兜底。

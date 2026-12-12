@@ -1,7 +1,7 @@
 {
   "id": "park-sources",
   "name": "站点源",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 2,
   "entry": "index.html",
   "backend": "backend/index.cjs",

@@ -485,15 +485,22 @@
   function renderGrid() {
     var grid = $('grid');
     grid.replaceChildren();
-    items.forEach(function (item) { grid.append(card(item)); });
+    items.forEach(function (item, index) { grid.append(card(item, index)); });
   }
 
-  function card(item) {
+  function card(item, index) {
     var cover = el('span', { class: 'cover' });
+    var position = Number.isFinite(index) ? index : 0;
     var aspect = Number(item.aspect);
     if (Number.isFinite(aspect) && aspect > 0) cover.style.aspectRatio = String(aspect);
     if (item.cover) {
-      var image = el('img', { src: item.cover, alt: '', loading: 'lazy', decoding: 'async' });
+      var image = el('img', {
+        src: item.cover,
+        alt: '',
+        loading: position < 18 ? 'eager' : 'lazy',
+        decoding: 'async',
+        fetchpriority: position < 6 ? 'high' : 'auto'
+      });
       image.addEventListener('error', function () {
         image.remove();
         cover.classList.add('blank');
@@ -565,7 +572,7 @@
     var coverWrap = el('div', { class: 'detail-cover' });
     var coverSrc = data.cover || item.cover || '';
     if (coverSrc) {
-      var image = el('img', { src: coverSrc, alt: '', loading: 'lazy', decoding: 'async' });
+      var image = el('img', { src: coverSrc, alt: '', loading: 'eager', decoding: 'async' });
       image.addEventListener('error', function () { image.remove(); coverWrap.classList.add('blank'); coverWrap.append(fallbackMark(data.title || item.title)); });
       coverWrap.append(image);
     } else {

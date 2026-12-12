@@ -14,6 +14,7 @@ const PAGE_KEEP = 6;
 
 let bundleCache = null;
 const paging = new Map();
+const manifestCache = new Map();
 
 async function loadBundle() {
   if (bundleCache) return bundleCache;
@@ -165,6 +166,7 @@ function rememberPage(state, index, value) {
 
 // 源的单页条数不受我们控制：用已观察到的页大小把「我们的窗口」映射到源页窗口，
 // 源页不足一屏时继续向下一页取，直到凑满当前页或源已到末尾。
+// 源自身的翻页边界偶尔会重复一条，重复项只从窗口头部剔除并顺延补足，避免错位。
 async function windowed(fetchPage, signature, page, size, seed) {
   const state = pageState(signature);
   const guess = state.size || size;
@@ -173,32 +175,70 @@ async function windowed(fetchPage, signature, page, size, seed) {
   const offset = start - (first - 1) * guess;
   const budget = PAGE_KEEP - 2;
   if (offset + size > budget * guess) return single(fetchPage, signature, page, size);
-  const parts = [];
-  let collected = 0;
+  if (state.emittedPage === page) state.emitted = new Set();
+  const emitted = state.emitted instanceof Set ? state.emitted : new Set();
+  const items = [];
+  const seen = new Set();
   let total;
   let hasNext = false;
   let index = first;
   let fetched = 0;
-  while (fetched < budget) {
+  let skipped = 0;
+
+  const load = async () => {
     let value = state.pages.get(index);
     if (!value) {
       if (seed && seed.index === index) value = seed.value;
       else value = await fetchPage(index);
       rememberPage(state, index, value);
     }
-    const items = Array.isArray(value.items) ? value.items : [];
-    if (items.length > state.size) state.size = items.length;
-    parts.push(items);
-    collected += items.length;
+    const list = Array.isArray(value.items) ? value.items : [];
+    if (list.length > state.size) state.size = list.length;
+    let fresh = 0;
+    for (const item of list) {
+      const id = item && item.id != null ? String(item.id) : '';
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      items.push(item);
+      fresh += 1;
+    }
     if (Number.isFinite(Number(value.total))) total = Number(value.total);
     hasNext = value.hasNext === true;
     index += 1;
     fetched += 1;
-    if (collected >= offset + size || !hasNext || items.length === 0) break;
+    return { size: list.length, fresh };
+  };
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    const target = offset + skipped + size;
+    while (fetched < budget && items.length < target) {
+      const info = await load();
+      if (info.size === 0) break;
+      // 源不认页码（每页都是同一批）时不能继续拼页，退回单页模式。
+      if (fetched > 1 && info.fresh === 0) {
+        state.stalled = true;
+        break;
+      }
+      if (!hasNext) break;
+    }
+    const head = items.slice(offset + skipped, offset + skipped + size);
+    let overlap = 0;
+    while (overlap < head.length) {
+      const id = head[overlap] && head[overlap].id != null ? String(head[overlap].id) : '';
+      if (id && emitted.has(id)) overlap += 1;
+      else break;
+    }
+    skipped += overlap;
+    if (!overlap || state.stalled || fetched >= budget) break;
   }
-  const items = parts.flat();
-  const visible = items.slice(offset, offset + size);
-  const result = { items: visible, page, hasNext: hasNext || items.length > offset + size };
+
+  const visible = items.slice(offset + skipped, offset + skipped + size);
+  state.emittedPage = page;
+  state.emitted = new Set();
+  for (const item of visible) {
+    if (item && item.id != null) state.emitted.add(String(item.id));
+  }
+  const result = { items: visible, page, hasNext: hasNext || items.length > offset + skipped + size };
   if (total !== undefined) result.total = total;
   return result;
 }
@@ -249,7 +289,7 @@ exports.create = async context => {
       runtime.host = host;
       runtime.media = await startMediaService({
         invoke: (key, method, args) => call(host, key, method, args),
-        manifestOf: key => manifestOf(host, key),
+        manifestOf: key => loadManifest(host, key),
         bundle: runtime.bundle,
         readings: new Map(),
         proxy: runtime.proxy,
@@ -262,13 +302,23 @@ exports.create = async context => {
     }
   })();
 
-  function manifestOf(host, key) {
+  // host.manifest 是异步的，按 key 缓存，后续同步读取。
+  async function loadManifest(host, key) {
+    if (manifestCache.has(key)) return manifestCache.get(key);
+    let manifest = null;
     try {
-      const manifest = host.manifest(key);
-      return manifest && typeof manifest === 'object' ? manifest : null;
+      const value = await host.manifest(key);
+      manifest = value && typeof value === 'object' && value.broken !== true && !(value instanceof Promise) ? value : null;
     } catch {
-      return null;
+      manifest = null;
     }
+    // 只在解析成功时缓存：源还没 setup 完时拿到 null，不该把失败固化。
+    if (manifest) manifestCache.set(key, manifest);
+    return manifest;
+  }
+
+  function manifestOf(key) {
+    return manifestCache.get(key) || null;
   }
 
   async function call(host, key, method, args) {
@@ -298,8 +348,8 @@ exports.create = async context => {
     return key;
   }
 
-  function imageHeaders(key) {
-    const manifest = manifestOf(runtime.host, key);
+  async function imageHeaders(key) {
+    const manifest = await loadManifest(runtime.host, key);
     const headers = manifest && manifest.imageHeaders && typeof manifest.imageHeaders === 'object' ? manifest.imageHeaders : null;
     return headers ? { ...headers } : {};
   }
@@ -361,7 +411,7 @@ exports.create = async context => {
   }
 
   function sourceKind(key) {
-    const manifest = manifestOf(runtime.host, key);
+    const manifest = manifestOf(key);
     return manifest && typeof manifest.type === 'string' ? manifest.type : '';
   }
 
@@ -370,24 +420,23 @@ exports.create = async context => {
   }
 
   async function paged(host, media, key, method, fetchPage, params, page, size, ranked) {
-    const headers = imageHeaders(key);
+    const headers = await imageHeaders(key);
     const kind = sourceKind(key);
     const signature = signatureOf(key, method, params);
     const state = pageState(signature);
-    if (state.cursorMode) {
+    if (state.stalled) {
       const value = await fetchPage(page);
-      return fitPage(ranked ? withRanks(mapPage(media, key, value, page, size, headers, kind), page, size) : mapPage(media, key, value, page, size, headers, kind));
+      const mapped = mapPage(media, key, value, page, size, headers, kind);
+      return fitPage(ranked ? withRanks(mapped, page, size) : mapped);
     }
     let seed;
-    if (!state.size) {
-      const value = await fetchPage(page);
-      if (value && typeof value === 'object' && Array.isArray(value.items) && typeof value.cursor === 'string' && value.cursor) {
-        state.cursorMode = true;
-        return fitPage(ranked ? withRanks(mapPage(media, key, value, page, size, headers, kind), page, size) : mapPage(media, key, value, page, size, headers, kind));
-      }
-      seed = { index: page, value };
-    }
+    if (!state.size) seed = { index: page, value: await fetchPage(page) };
     const window = await windowed(fetchPage, signature, page, size, seed);
+    if (state.stalled) {
+      const value = await fetchPage(page);
+      const mapped = mapPage(media, key, value, page, size, headers, kind);
+      return fitPage(ranked ? withRanks(mapped, page, size) : mapped);
+    }
     const items = [];
     for (const item of window.items || []) {
       const mapped = mapItem(media, key, item, headers, kind);
@@ -418,7 +467,7 @@ exports.create = async context => {
     const source = Array.isArray(ctx.pages) ? ctx.pages : Array.isArray(ctx.images) ? ctx.images : [];
     if (!source.length) throw new Error('本章没有可显示的图片');
     if (source.length > 2000) throw new Error('本章图片过多');
-    const headers = imageHeaders(key);
+    const headers = await imageHeaders(key);
     const images = [];
     for (let index = 0; index < source.length; index += 1) {
       const page = source[index];
@@ -451,7 +500,7 @@ exports.create = async context => {
       images.push(entry);
     }
     if (!images.length) throw new Error('本章没有可显示的图片');
-    const manifest = manifestOf(runtime.host, key);
+    const manifest = manifestOf(key);
     return {
       key,
       title: trim(ctx.title || ctx.chapterTitle || '', 200),
@@ -504,7 +553,7 @@ exports.create = async context => {
       }
       case 'source.manifest': {
         const key = keyOf(args[0]);
-        const manifest = manifestOf(host, key);
+        const manifest = await loadManifest(host, key);
         if (!manifest) throw new Error('站点清单不存在');
         return manifest;
       }
@@ -515,7 +564,7 @@ exports.create = async context => {
       case 'settings.set': {
         const key = keyOf(args[0]);
         const raw = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] : {};
-        const manifest = manifestOf(host, key);
+        const manifest = await loadManifest(host, key);
         const patch = coerceFields(manifest && manifest.settings, raw) || {};
         const saved = await host.saveSettings(key, patch);
         const values = saved && typeof saved === 'object' && saved.values && typeof saved.values === 'object'
@@ -532,7 +581,7 @@ exports.create = async context => {
         const page = Math.max(1, Math.floor(Number(request.page) || 1));
         const size = pageSizeOf(request.pageSize);
         const common = request.common && typeof request.common === 'object' ? request.common : undefined;
-        const manifest = manifestOf(host, key);
+        const manifest = await loadManifest(host, key);
         const feedDef = manifest && Array.isArray(manifest.feeds) ? manifest.feeds.find(item => item && item.key === request.feed) : null;
         const options = coerceFields(feedDef && feedDef.options, request.filters) || undefined;
         const fetchPage = async index => {
@@ -548,7 +597,7 @@ exports.create = async context => {
         if (!keyword) throw new Error('请输入搜索词');
         const page = Math.max(1, Math.floor(Number(request.page) || 1));
         const size = pageSizeOf(request.pageSize);
-        const filters = coerceFields(manifestOf(host, key)?.searchFilters, request.filters) || undefined;
+        const filters = coerceFields((await loadManifest(host, key))?.searchFilters, request.filters) || undefined;
         const common = request.common && typeof request.common === 'object' ? request.common : undefined;
         const fetchPage = async index => {
           const value = await call(host, key, 'search', [{ keyword, page: index, filters, common }]);
@@ -562,7 +611,7 @@ exports.create = async context => {
         if (typeof request.board !== 'string' || !request.board) throw new Error('缺少榜单标识');
         const page = Math.max(1, Math.floor(Number(request.page) || 1));
         const size = pageSizeOf(request.pageSize);
-        const manifest = manifestOf(host, key);
+        const manifest = await loadManifest(host, key);
         const boardDef = manifest && Array.isArray(manifest.rankings) ? manifest.rankings.find(item => item && item.key === request.board) : null;
         let defs = boardDef && Array.isArray(boardDef.options) ? boardDef.options : undefined;
         if (!defs && boardDef && boardDef.feed && manifest && Array.isArray(manifest.feeds)) {
@@ -582,7 +631,7 @@ exports.create = async context => {
         const id = trim(args[1], 300);
         if (!id) throw new Error('缺少作品标识');
         const value = await call(host, key, 'detail', [id, null]);
-        if (value && typeof value === 'object') localizeDetail(media, key, value);
+        if (value && typeof value === 'object') await localizeDetail(media, key, value);
         return guard({ ok: true, value: value == null ? null : value }, '详情');
       }
       case 'chapter': {
@@ -620,8 +669,9 @@ exports.create = async context => {
         const key = keyOf(args[0]);
         const target = typeof args[1] === 'string' ? args[1].trim() : '';
         if (!target) throw new Error('缺少图片地址');
-        const headers = args[2] && typeof args[2] === 'object' && !Array.isArray(args[2]) ? args[2] : imageHeaders(key);
-        const url = media.asset(key, target, { ...imageHeaders(key), ...headers });
+        const given = args[2] && typeof args[2] === 'object' && !Array.isArray(args[2]) ? args[2] : {};
+        const headers = await imageHeaders(key);
+        const url = media.asset(key, target, { ...headers, ...given });
         if (!url) throw new Error('图片地址无效');
         return { url };
       }
@@ -629,8 +679,9 @@ exports.create = async context => {
         const key = keyOf(args[0]);
         const target = typeof args[1] === 'string' ? args[1].trim() : '';
         if (!target) throw new Error('缺少视频地址');
-        const headers = args[2] && typeof args[2] === 'object' && !Array.isArray(args[2]) ? args[2] : imageHeaders(key);
-        const url = media.videoUrl(key, target, { ...imageHeaders(key), ...headers });
+        const given = args[2] && typeof args[2] === 'object' && !Array.isArray(args[2]) ? args[2] : {};
+        const headers = await imageHeaders(key);
+        const url = media.videoUrl(key, target, { ...headers, ...given });
         if (!url) throw new Error('视频地址无效');
         return { url };
       }
@@ -648,8 +699,8 @@ exports.create = async context => {
     }
   }
 
-  function localizeDetail(media, key, value) {
-    const headers = imageHeaders(key);
+  async function localizeDetail(media, key, value) {
+    const headers = await imageHeaders(key);
     if (typeof value.cover === 'string' && value.cover) {
       const local = media.asset(key, value.cover, headers);
       if (local) {
