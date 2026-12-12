@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阅读</title>
+<link rel="stylesheet" href="reader.css">
+</head>
+<body>
+<header class="bar">
+ <strong id="title">阅读</strong>
+ <div class="tools">
+  <span id="page-indicator" class="indicator" hidden></span>
+  <button type="button" id="prev" hidden>上一页</button>
+  <button type="button" id="next" hidden>下一页</button>
+  <button type="button" id="fit-toggle" hidden aria-pressed="false">原始尺寸</button>
+  <button type="button" id="close" hidden>关闭</button>
+ </div>
+</header>
+<main id="view" class="view" tabindex="-1"></main>
+<p id="hint" class="hint" role="status" hidden></p>
+<script src="reader.js"></script>
+</body>
+</html>

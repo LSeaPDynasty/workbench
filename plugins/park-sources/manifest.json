@@ -1,0 +1,26 @@
+{
+  "id": "park-sources",
+  "name": "站点源",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "entry": "index.html",
+  "backend": "backend/index.cjs",
+  "permissions": [
+    "native.backend",
+    "browser.open",
+    "network.proxy"
+  ],
+  "requirements": {
+    "minHost": "0.6.0",
+    "capabilities": [
+      "backend.request",
+      "view.open",
+      "view.bounds",
+      "view.close",
+      "backend.governance"
+    ],
+    "capabilityVersions": {
+      "backend.governance": 1
+    }
+  }
+}

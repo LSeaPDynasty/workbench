@@ -1,5 +1,13 @@
 # 项目上下文与交接入口
 
+## 站点源插件 park-sources 1.0.0（2026-12-12，未正式发布）
+
+把 Hentai-Park 的 102 个站点源脚本（`assets/sources/*.js` + `assets/runtime/park_runtime.js`，AGPL-3.0）移植为本地插件 `plugins/park-sources`。技术路线：Node 内置 `vm` 跑原版运行时与源脚本（不引入 QuickJS/WASM），自写 `lib/dom.cjs` 满足源脚本的 DOM 子集，`lib/net.cjs` 复刻官方 Node 宿主的域名白名单、公网地址校验与 20 跳重定向，并新增 CONNECT 代理（订阅 `context.host('network.proxy')`）。插件包 2.57 MB / 16 文件 / 2.47 MiB 资源，未超 6 MB、5 MiB、100 文件上限；102 个源合并为单个 `sources/bundle.json`。
+
+主体改动两处：`electron/main.cjs:124` 插件页 CSP 的 `img-src` 增加 `http://127.0.0.1:* http://localhost:*`，`main.cjs:123` 的 `onBeforeRequest` 放行同样来源的回环请求（否则封面一律被拦）；`scripts/package-plugins.cjs:9` 跳过插件内 `tools/` 开发脚本。均只放宽到已声明 `native.backend` 插件的回环资源，`connect-src` 仍为 `'none'`。
+
+验证：`node --test tests/*.test.cjs` 88 项全通过（含 `tests/park-sources.test.cjs` 4 项：包校验、102 源清单、真实 gelbooru 信息流、media 服务）；`tests/park-sources-electron-smoke.cjs` 在 Electron 40.10.6 真实装载插件页，102 源、Danbooru 24 张卡片、封面经 `/m` 回环代理加载、错误条清除、`debug.info` 显示端口与 `PROXY 127.0.0.1:7897`。已知限制：`mode:'browser'` 在纯 Node 后台退化为普通 HTTPS，Cloudflare 挑战站点（hanime1、missav、danbooru 部分图片）返回 403；视频仅支持本机源与新增的 `/v` 流式代理，未做站点级播放器适配。`pnpm test` 包装脚本在本机的 `NO_PROXY/no_proxy` 重复环境键下退出码异常，等价命令（`esbuild` 生成 contracts + `node --test`）通过。
+
 ## 影音库 1.5.1 已独立发布（2026-12-11）
 
 第一轮实现自然集序、跨页收藏、桌面持久续播、继续观看/未看/已看筛选、从头播放和标记已看操作，整理影视标题、搜索、资料字段及播放按钮，增加 VTT 字幕开关和重新加载。watch-v1.json 为独立 schema 1 文件，不迁移/重写 catalog-v2.json，按 SHA-256 保存，串行原子提交失败保留内存旧值。桌面通过现有 report/command 与 backend.request 桥接，HTTP 保持只读且不暴露桌面观看历史。网页状态仅此浏览器保存。主体保持 0.7.0、最低宿主仍为 0.6.0，不增加权限或依赖。

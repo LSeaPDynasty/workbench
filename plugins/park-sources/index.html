@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>站点源</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="sidebar" id="sidebar" aria-label="站点列表">
+ <div class="side-head"><h1>站点源</h1><span id="source-count" class="side-count"></span></div>
+ <label class="side-search"><input id="source-filter" type="search" maxlength="64" placeholder="筛选站点" aria-label="筛选站点" autocomplete="off"></label>
+ <div id="sources" class="sources"></div>
+ <p id="sources-empty" class="side-empty" hidden>没有匹配的站点</p>
+</aside>
+<main id="main">
+ <header class="topbar">
+  <div class="source-heading">
+   <h2 id="source-name">站点源</h2>
+   <p class="source-meta"><span id="source-type" class="badge" hidden></span><button type="button" id="source-home" class="home-link" hidden>站点地址</button></p>
+  </div>
+  <div class="top-actions"><button type="button" id="settings-open" hidden>设置</button></div>
+ </header>
+ <div class="tabs" id="tabs" role="tablist" aria-label="浏览方式" hidden></div>
+ <div class="filters" id="filters" hidden></div>
+ <div class="searchbar" id="searchbar" hidden>
+  <input id="keyword" type="search" maxlength="128" placeholder="输入关键词后按回车" aria-label="搜索关键词" autocomplete="off">
+  <button type="button" id="search-submit" class="primary">搜索</button>
+ </div>
+ <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+ <section id="grid" class="grid" aria-live="polite" aria-busy="false"></section>
+ <div class="more-row"><button type="button" id="more" hidden>加载更多</button></div>
+ <section id="reader" class="reader" hidden aria-label="阅读区域">
+  <div class="reader-bar"><strong id="reader-title"></strong><button type="button" id="reader-close">关闭阅读</button></div>
+  <div id="stage" class="stage"></div>
+  <article id="text-view" class="reader-text" tabindex="0" aria-label="正文" hidden></article>
+ </section>
+</main>
+<aside id="detail" class="detail" hidden aria-label="作品详情">
+ <div class="detail-head"><h2 id="detail-title"></h2><button type="button" id="detail-close" class="icon-button" aria-label="关闭详情">×</button></div>
+ <div id="detail-body" class="detail-body"></div>
+</aside>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+ <form id="settings-form" novalidate>
+  <h2 id="settings-title">站点设置</h2>
+  <div id="settings-fields" class="settings-fields"></div>
+  <p id="settings-status" class="settings-status" role="status"></p>
+  <menu><button type="button" id="settings-cancel">取消</button><button type="submit" id="settings-save" class="primary">保存</button></menu>
+ </form>
+</dialog>
+<script src="runtime.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

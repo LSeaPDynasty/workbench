@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><title>基础 &amp; 容错</title><meta charset=utf-8></head>
+<body>
+<!-- 这条注释应当被丢弃 -->
+<div id="wrap" class="box  wide">
+  <p>第一段
+  <p>第二段 &mdash; &hellip; &laquo;引&raquo; &copy; 2024 &nbsp;|&nbsp; 结束
+  <ul>
+    <li>甲
+    <li>乙
+    <ul><li>乙-1<li>乙-2</ul>
+  </ul>
+  <dl><dt>词<dd>释<dt>词2<dd>释2</dl>
+  <select><option value="a">A<option value="b" selected>B</select>
+  <table>
+    <thead><tr><th>H1<th>H2
+    <tbody><tr><td>1<td>2<tr><td>3<td>4
+  </table>
+  <img src="a.png" alt='单引号'>
+  <br>
+  <hr/>
+  <input type="text" value="x" disabled>
+  <script>if (a < b && c > d) { x = "<p>"; }</script>
+  <style>.box{display:none}</style>
+  <textarea><b>不解析</b> &amp;</textarea>
+  <span data-role="tag" DATA-IDX="7" aria-label=无引号>行内</span>
+  <div style="display:none">隐藏文本</div>
+  <div hidden>也隐藏</div>
+  <p class="lvl1"><span class="lvl2"><b class="lvl3">深</b></span></p>
+  <a href="/one">一</a><a href="/two">二</a><a href="/three">三</a>
+  <form><input type="checkbox" checked name="c1"><input type="checkbox" name="c2"><button type="submit">go</button></form>
+</div>
+</body></html>
