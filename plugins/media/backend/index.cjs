@@ -17,7 +17,10 @@ exports.create=async context=>{const catalog=new Catalog(context);await catalog.
   case 'enable':if(!args[1])server.revoke(args[0]);return catalog.change(args[0],args[1]);
   case 'remove':server.revoke(args[0]);return catalog.remove(args[0]);
   case 'scan':return catalog.start({rehash:args[0]===true});
-  case 'cancel':return catalog.cancel();
+  case 'scan.speed':return catalog.setScanSpeed(args[0]);
+  case 'scan.pause':return catalog.pause();
+  case 'scan.resume':return catalog.resume();
+  case 'cancel':{const value=catalog.cancel(),job=catalog.scanJob;await job?.persist;if(job?.error)throw Error('索引保存失败，已完成结果尚未保存');return value;}
   case 'favorite':return catalog.favorite(args[0],args[1]);
   case 'open':return server.open(args[0],args[1],args[2]);
   case 'embed':return {url:await server.embedUrl(args[0],args[1],args[2])};
@@ -25,5 +28,5 @@ exports.create=async context=>{const catalog=new Catalog(context);await catalog.
   case 'share.stop':await server.stop(true);return server.info();
   default:throw Error('未知媒体操作');
  }},
- async dispose(){closing=true;catalog.cancel();await server.dispose();await catalog.tail;await catalog.watch.tail;}
+ async dispose(){closing=true;catalog.cancel();await server.dispose();await catalog.dispose();await catalog.watch.tail;}
 };};

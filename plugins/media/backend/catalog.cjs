@@ -13,6 +13,7 @@ class Catalog{
  constructor(context){
   this.context=context;this.state={version:2,libraries:[],items:[],favorites:[],playlists:[],aliases:{},legacy:[]};
   this.revision=0;this.generation=0;this.scan={running:false,visited:0,found:0,errors:0,hashedBytes:0};this.tasks=new Set();this.tail=Promise.resolve();
+  this.scanSpeed='quiet';this.scanWaiters=new Set();this.scanJob=null;this.scan.paused=false;this.scan.completed=false;this.scan.speed=this.scanSpeed;
   this.watch=new WatchStore(context.dataDir);this.file=path.join(context.dataDir,'catalog-v2.json');this.byId=new Map();
  }
  async read(file){const info=await fs.stat(file);if(info.size>64*1024*1024)throw Error('媒体索引过大');return JSON.parse(await fs.readFile(file,'utf8'));}
@@ -84,8 +85,27 @@ class Catalog{
   else if(index>=0){if(operation==='remove')playlist.tracks.splice(index,1);else{const target=index+(operation==='up'?-1:1);if(target>=0&&target<playlist.tracks.length)[playlist.tracks[index],playlist.tracks[target]]=[playlist.tracks[target],playlist.tracks[index]];}}
   this.revision++;await this.save();return this.playlists();
  }
- cancel(){this.generation++;this.scan={...this.scan,running:false,cancelled:true};return {...this.scan};}
- start(options){const rehash=options?.rehash===true,run=++this.generation;this.scan={running:true,visited:0,found:0,errors:0,reused:0,hashedBytes:0,truncated:false};const task=this.scanAll(run,rehash);this.tasks.add(task);void task.finally(()=>this.tasks.delete(task));return {...this.scan};}
+
+ wakeScan(){for(const wake of [...this.scanWaiters])wake();}
+ scanDelay(ms){return new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);this.scanWaiters.delete(done);resolve();};this.scanWaiters.add(done);timer=setTimeout(done,Math.max(1,Math.ceil(ms)));});}
+ async waitScan(run){while(run===this.generation&&this.scan.paused)await this.scanDelay(1000);if(run!==this.generation)throw Error('扫描已取消');if(this.scanJob?.error)throw this.scanJob.error;}
+ async paceRead(run,started,bytes){for(;;){await this.waitScan(run);const rate={quiet:8*1024**2,balanced:32*1024**2,unlimited:0}[this.scanSpeed],remaining=rate?started+bytes/rate*1000-performance.now():0;if(remaining<=0)return;await this.scanDelay(Math.min(remaining,100));}}
+ setScanSpeed(speed){if(!['quiet','balanced','unlimited'].includes(speed))throw Error('扫描速度无效');this.scanSpeed=speed;this.scan.speed=speed;this.wakeScan();return {...this.scan};}
+ pause(){if(this.scan.running){this.scan.paused=true;if(this.scanJob?.run===this.generation)this.publishCompleted(this.scanJob,true);}this.wakeScan();return {...this.scan};}
+ resume(){this.scan.paused=false;this.wakeScan();return {...this.scan};}
+ checkpoint(job,force=false){if(!job.dirty||!force&&job.savedAt!==null&&performance.now()-job.savedAt<30000)return;job.dirty=false;job.savedAt=performance.now();job.persist=this.save().catch(error=>{job.error=error;if(this.scanJob===job)this.scan.error='索引保存失败，部分扫描结果尚未保存';});}
+ publishCompleted(job,force=false){
+  if(job.run!==this.generation)return;
+  if(job.pending.length&&(force||job.publishedAt===null||performance.now()-job.publishedAt>=1000)){const pending=job.pending;job.pending=[];this.mergeCompleted(pending,new Set(),job.scan);job.dirty=true;job.publishedAt=performance.now();this.revision++;}
+  this.checkpoint(job,force);
+ }
+ cancel(){const job=this.scanJob;if(job?.run===this.generation)this.publishCompleted(job,true);this.generation++;this.scan={...this.scan,running:false,paused:false,cancelled:true};this.wakeScan();return {...this.scan};}
+ start(options){
+  if(this.scan.running)this.cancel();const previous=[...this.tasks],rehash=options?.rehash===true,run=++this.generation;
+  this.scan={running:true,paused:false,completed:false,speed:this.scanSpeed,visited:0,found:0,errors:0,reused:0,hashedBytes:0,truncated:false};
+  const job={run,scan:this.scan,pending:[],publishedAt:null,savedAt:null,dirty:false,persist:Promise.resolve(),error:null};this.scanJob=job;
+  const task=(async()=>{await Promise.allSettled(previous);if(run===this.generation)await this.scanAll(run,rehash,job);})();this.tasks.add(task);void task.finally(()=>this.tasks.delete(task));return {...this.scan};
+ }
  async probeFile(rootId,relative,run){
   const filename=await this.context.host('folders.resolve',rootId,relative);if(run!==this.generation)throw Error('扫描已取消');
   const info=await fs.stat(filename,{bigint:true});if(!info.isFile())throw Error('非文件');
@@ -94,15 +114,15 @@ class Catalog{
  async hashFile(rootId,relative,run){
   const filename=await this.context.host('folders.resolve',rootId,relative),file=await fs.open(filename,'r');
   try{
-   const before=await file.stat({bigint:true});if(!before.isFile())throw Error('非文件');const hash=createHash('sha256'),buffer=Buffer.allocUnsafe(1024*1024);let offset=0;
-   for(;;){if(run!==this.generation)throw Error('扫描已取消');const {bytesRead}=await file.read(buffer,0,buffer.length,offset);if(run!==this.generation)throw Error('扫描已取消');if(!bytesRead)break;hash.update(buffer.subarray(0,bytesRead));offset+=bytesRead;this.scan.hashedBytes+=bytesRead;}
+   const before=await file.stat({bigint:true});if(!before.isFile())throw Error('非文件');const hash=createHash('sha256'),buffer=Buffer.allocUnsafe(256*1024);let offset=0;
+   for(;;){await this.waitScan(run);const started=performance.now();const {bytesRead}=await file.read(buffer,0,buffer.length,offset);if(run!==this.generation)throw Error('扫描已取消');if(!bytesRead)break;hash.update(buffer.subarray(0,bytesRead));offset+=bytesRead;this.scan.hashedBytes+=bytesRead;await this.paceRead(run,started,bytesRead);}
    const after=await file.stat({bigint:true}),resolved=await this.context.host('folders.resolve',rootId,relative),current=await fs.stat(resolved,{bigint:true});
    if(run!==this.generation||fingerprint(before)!==fingerprint(after)||fingerprint(after)!==fingerprint(current)||resolved!==filename||BigInt(offset)!==after.size)throw Error('文件在扫描时发生变化');
    return {hash:hash.digest('hex'),size:Number(after.size),modified:new Date(Number(after.mtimeMs)).toISOString(),fingerprint:fingerprint(after)};
   }finally{await file.close();}
  }
- async scanAll(run,rehash=false){
-  const found=[],complete=new Set(),seen=new Set(),scan=this.scan,cached=new Map();
+ async scanAll(run,rehash=false,job){
+  const found=[],complete=new Set(),scan=this.scan,cached=new Map();
   if(!rehash)for(const item of this.state.items)for(const location of item.locations)cached.set(key(location.rootId,location.relative),{id:item.id,fingerprint:location.fingerprint});
   try{
    const libraries=this.state.libraries.filter(l=>l.enabled).map(l=>({...l}));
@@ -110,24 +130,24 @@ class Catalog{
     if(run!==this.generation)return;const errors=scan.errors;try{await this.context.host('folders.resolve',library.id,'');}catch{scan.errors++;continue;}
     const stack=[{relative:'',depth:0}];let limited=false;
     while(stack.length){
-     if(run!==this.generation)return;const current=stack.pop();let handle;try{const folder=await this.context.host('folders.resolve',library.id,current.relative);handle=await fs.opendir(folder);}catch{scan.errors++;continue;}
+     await this.waitScan(run);const current=stack.pop();let handle;try{const folder=await this.context.host('folders.resolve',library.id,current.relative);handle=await fs.opendir(folder);}catch{scan.errors++;continue;}
      const media=[],images=[],subtitles=new Map();
      for await(const entry of handle){
-      if(run!==this.generation)return;scan.visited++;if(entry.isSymbolicLink())continue;const relative=path.join(current.relative,entry.name);
+      await this.waitScan(run);scan.visited++;if(entry.isSymbolicLink())continue;const relative=path.join(current.relative,entry.name);
       if(entry.isDirectory()){if(current.depth<32)stack.push({relative,depth:current.depth+1});else limited=true;}
       else if(entry.isFile()){const type=TYPES[path.extname(entry.name).toLowerCase()];if(type&&(library.kind==='all'||library.kind===type[0]))media.push({relative,name:entry.name,type});if(/^(cover|folder|poster)\.(jpg|jpeg|png|webp)$/i.test(entry.name))images.push(relative);if(/\.vtt$/i.test(entry.name))subtitles.set(path.basename(entry.name,path.extname(entry.name)),relative);}
       if(scan.visited%200===0)await new Promise(r=>setImmediate(r));if(scan.visited>=250000){limited=true;stack.length=0;break;}
      }
      const cover=images.find(p=>/cover\./i.test(p))||images[0]||null;
      for(const entry of media){
-      if(run!==this.generation)return;
+      await this.waitScan(run);
       try{
        const previous=rehash?undefined:cached.get(key(library.id,entry.relative));let result=null;
        if(previous){const probe=await this.probeFile(library.id,entry.relative,run);if(probe.fingerprint===previous.fingerprint){result={hash:previous.id,...probe};scan.reused++;}}
        if(!result)result=await this.hashFile(library.id,entry.relative,run);
        const folders=current.relative.split(path.sep).filter(Boolean),title=path.basename(entry.name,path.extname(entry.name));
        const location={rootId:library.id,relative:entry.relative,coverRelative:cover,subtitleRelative:subtitles.get(title)||null,kind:entry.type[0],mime:entry.type[1],title,artist:entry.type[0]==='music'&&folders.length>1?folders.at(-2):'',album:entry.type[0]==='music'?folders.at(-1)||library.name:'',size:result.size,modified:result.modified,fingerprint:result.fingerprint};
-       found.push({id:result.hash,location});seen.add(key(library.id,entry.relative));scan.found=found.length;
+       if(run!==this.generation)return;const completed={id:result.hash,location};found.push(completed);job.pending.push(completed);scan.found=found.length;this.publishCompleted(job);
       }catch{if(run!==this.generation)return;scan.errors++;}
       if(found.length>=LIMIT){limited=true;break;}
      }
@@ -136,7 +156,13 @@ class Catalog{
     if(!limited&&errors===scan.errors)complete.add(library.id);if(limited)scan.truncated=true;if(found.length>=LIMIT||scan.visited>=250000)break;
    }
    if(run!==this.generation)return;
-   // Merge current records so edits made while hashing survive; preserve unvisited locations on incomplete scans.
+   this.mergeCompleted(found,complete,scan);job.pending=[];job.dirty=true;this.checkpoint(job,true);await job.persist;if(job.error)throw job.error;
+   if(run===this.generation){this.revision++;scan.running=false;scan.paused=false;scan.completed=true;scan.cancelled=false;}
+  }catch{if(run===this.generation){this.publishCompleted(job,true);await job.persist;scan.running=false;scan.paused=false;scan.error=job.error?'索引保存失败，部分扫描结果尚未保存':'索引更新失败，已完成文件保留';}}
+ }
+ mergeCompleted(found,complete,scan){
+  const seen=new Set(found.map(entry=>key(entry.location.rootId,entry.location.relative)));
+  // Only completed identities become visible; absence is reconciled after a full successful traversal.
    const records=new Map(this.state.items.map(i=>[i.id,{...i,locations:i.locations.filter(l=>!complete.has(l.rootId)&&!seen.has(key(l.rootId,l.relative)))}]));
    let locationCount=[...records.values()].reduce((sum,i)=>sum+i.locations.length,0);
    const aliases={...this.state.aliases},legacyByPath=new Map(this.state.legacy.map(i=>[key(i.rootId,i.relative),i])),migrated=new Set(),favorites=new Set(this.state.favorites);
@@ -146,9 +172,7 @@ class Catalog{
     const {rootId,relative,coverRelative,subtitleRelative,fingerprint,...defaults}=location;item.defaults=defaults;
     const old=legacyByPath.get(key(rootId,relative));if(old){aliases[old.id]=id;if(old.favorite)favorites.add(id);migrated.add(old.id);}
    }
-   this.state={...this.state,items:[...records.values()],aliases,favorites:[...favorites],legacy:this.state.legacy.filter(i=>!migrated.has(i.id))};this.reindex();await this.save();
-   if(run===this.generation){this.revision++;scan.running=false;scan.cancelled=false;}
-  }catch{if(run===this.generation){scan.running=false;scan.error='索引更新失败，原文件未修改';}}
+   this.state={...this.state,items:[...records.values()],aliases,favorites:[...favorites],legacy:this.state.legacy.filter(i=>!migrated.has(i.id))};this.reindex();
  }
  async resolve(id,type='media'){
   const record=this.record(id);

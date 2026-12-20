@@ -54,3 +54,42 @@ test('shared playlists are authenticated read-only and do not expose disabled it
  const f=await fixture(),s=new MediaServer(f.catalog,f.context);try{await fs.writeFile(path.join(f.roots.one,'a.wav'),'a');await f.catalog.add('music');await Promise.all([...f.catalog.tasks]);const p=await f.catalog.playlistCreate('歌单');await f.catalog.playlistTrack(p,hash('a'),'add');const state=await s.start(false),url='http://127.0.0.1:'+state.port;assert.equal((await fetch(url+'/api/playlists')).status,401);const auth=await fetch(url+'/api/session',{method:'POST',body:JSON.stringify({token:state.secret})}),headers={Cookie:auth.headers.get('set-cookie').split(';')[0]};assert.equal((await (await fetch(url+'/api/library?playlist='+p,{headers})).json()).items[0].id,hash('a'));assert.equal((await fetch(url+'/api/playlists',{method:'POST',headers})).status,405);await f.catalog.change('one',false);assert.equal((await (await fetch(url+'/api/library?playlist='+p,{headers})).json()).total,0);assert.equal((await (await fetch(url+'/api/playlists',{headers})).json())[0].count,0);
  }finally{await s.dispose();await f.close();}
 });
+
+test('completed files are visible, playable and checkpointed while a later file is still hashing',async()=>{
+ const f=await fixture();let release;try{await fs.writeFile(path.join(f.roots.one,'a.wav'),'completed');await fs.writeFile(path.join(f.roots.one,'b.wav'),'unfinished');const original=f.catalog.hashFile.bind(f.catalog);let entered;const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);let calls=0;
+  f.catalog.hashFile=async(...args)=>{if(++calls===2){entered();await gate;}return original(...args);};await f.catalog.add('music');await ready;assert.equal(f.catalog.scan.running,true);assert.equal(f.catalog.list().total,1);const item=f.catalog.list().items[0],resolved=await f.catalog.resolve(item.id);await resolved.file.close();await f.catalog.scanJob.persist;const restart=new Catalog(f.context);await restart.init();assert.equal(restart.list().total,1);await restart.dispose();
+  await f.catalog.edit(item.id,{title:'扫描中编辑'});await f.catalog.favorite(item.id,true);const p=await f.catalog.playlistCreate('扫描中歌单');await f.catalog.playlistTrack(p,item.id,'add');f.catalog.cancel();release();await Promise.all([...f.catalog.tasks]);await f.catalog.tail;const restored=new Catalog(f.context);await restored.init();assert.equal(restored.list().total,1);assert.equal(restored.list().items[0].title,'扫描中编辑');assert.equal(restored.list().items[0].favorite,true);assert.equal(restored.list({playlist:p}).items[0].id,item.id);await restored.dispose();
+  f.catalog.hashFile=original;await scan(f.catalog);assert.equal(f.catalog.scan.reused,1);assert.equal(f.catalog.scan.hashedBytes,Buffer.byteLength('unfinished'));assert.equal(f.catalog.list().total,2);
+ }finally{release?.();await f.close();}
+});
+
+test('cancel flushes completed pending files but never admits an unfinished file or deletes unvisited records',async()=>{
+ const f=await fixture();let release;try{for(const name of ['a','b','c'])await fs.writeFile(path.join(f.roots.one,name+'.wav'),name);const original=f.catalog.hashFile.bind(f.catalog);let entered,calls=0;const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);f.catalog.hashFile=async(...args)=>{if(++calls===3){entered();await gate;}return original(...args);};await f.catalog.add('music');await ready;f.catalog.cancel();release();await Promise.all([...f.catalog.tasks]);await f.catalog.scanJob.persist;assert.equal(f.catalog.list().total,2);const restored=new Catalog(f.context);await restored.init();assert.equal(restored.list().total,2);await restored.dispose();f.catalog.hashFile=original;await scan(f.catalog);assert.equal(f.catalog.scan.reused,2);assert.equal(f.catalog.list().total,3);
+ }finally{release?.();await f.close();}
+});
+
+test('quiet scanning paces reads and unchanged scans do not read file content again',async()=>{
+ const f=await fixture();try{const data=Buffer.alloc(8*1024*1024,7);await fs.writeFile(path.join(f.roots.one,'large.wav'),data);const started=performance.now();await f.catalog.add('music');await Promise.all([...f.catalog.tasks]);assert.ok(performance.now()-started>=750,'8 MiB must not be read as an unlimited burst');assert.equal(f.catalog.scan.speed,'quiet');assert.equal(f.catalog.scan.hashedBytes,data.length);assert.equal(f.catalog.list().items[0].id,hash(data));await scan(f.catalog);assert.equal(f.catalog.scan.hashedBytes,0);assert.equal(f.catalog.scan.reused,1);
+ }finally{await f.close();}
+});
+
+test('pause stops further reads, speed can change and cancel wakes a paused scan',async()=>{
+ const f=await fixture();try{await fs.writeFile(path.join(f.roots.one,'large.wav'),Buffer.alloc(4*1024*1024,3));await f.catalog.add('music');for(let n=0;n<300&&!f.catalog.scan.hashedBytes;n++)await new Promise(r=>setTimeout(r,2));assert.ok(f.catalog.scan.hashedBytes>0);assert.equal(f.catalog.pause().paused,true);await new Promise(r=>setTimeout(r,50));const held=f.catalog.scan.hashedBytes;await new Promise(r=>setTimeout(r,100));assert.equal(f.catalog.scan.hashedBytes,held);assert.throws(()=>f.catalog.setScanSpeed('bad'),/速度无效/);f.catalog.setScanSpeed('unlimited');assert.equal(f.catalog.resume().paused,false);await Promise.all([...f.catalog.tasks]);assert.equal(f.catalog.list().total,1);assert.equal(f.catalog.scan.speed,'unlimited');f.catalog.start({rehash:true});f.catalog.pause();f.catalog.cancel();await Promise.all([...f.catalog.tasks]);assert.equal(f.catalog.scan.running,false);assert.equal(f.catalog.scan.paused,false);
+ }finally{await f.close();}
+});
+
+test('a replacement scan waits for the cancelled reader and never hashes two files concurrently',async()=>{
+ const f=await fixture();let release;try{await fs.writeFile(path.join(f.roots.one,'a.wav'),'one');const original=f.catalog.hashFile.bind(f.catalog);let entered,calls=0,active=0,maximum=0;const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);f.catalog.hashFile=async(...args)=>{active++;maximum=Math.max(maximum,active);try{if(++calls===1){entered();await gate;}return await original(...args);}finally{active--;}};await f.catalog.add('music');await ready;f.catalog.start();await new Promise(r=>setTimeout(r,20));assert.equal(calls,1);release();await Promise.all([...f.catalog.tasks]);assert.equal(maximum,1);assert.equal(f.catalog.list().total,1);
+ }finally{release?.();await f.close();}
+});
+
+test('progress checkpoints avoid rewriting the index for each completed file',async()=>{
+ const f=await fixture();try{for(let n=0;n<40;n++)await fs.writeFile(path.join(f.roots.one,n+'.wav'),'file '+n);const original=f.catalog.save.bind(f.catalog);let writes=0;f.catalog.save=()=>{writes++;return original();};f.catalog.setScanSpeed('unlimited');await f.catalog.add('music');await Promise.all([...f.catalog.tasks]);assert.equal(f.catalog.list().total,40);assert.ok(writes<=4,'checkpoints are time based, not one disk write per file');
+ }finally{await f.close();}
+});
+
+test('pause publishes a completed pending batch and a saving error stops further scan work',async()=>{
+ const f=await fixture();let release;try{for(const name of ['a','b','c'])await fs.writeFile(path.join(f.roots.one,name+'.wav'),name);const original=f.catalog.hashFile.bind(f.catalog);let entered,calls=0;const gate=new Promise(r=>release=r),ready=new Promise(r=>entered=r);f.catalog.hashFile=async(...args)=>{if(++calls===3){entered();await gate;}return original(...args);};await f.catalog.add('music');await ready;f.catalog.pause();assert.equal(f.catalog.list().total,2);await f.catalog.scanJob.persist;const restored=new Catalog(f.context);await restored.init();assert.equal(restored.list().total,2);await restored.dispose();f.catalog.cancel();release();await Promise.all([...f.catalog.tasks]);
+  f.catalog.hashFile=original;const save=f.catalog.save.bind(f.catalog);f.catalog.save=()=>Promise.reject(Error('disk unavailable'));f.catalog.start({rehash:true});await Promise.all([...f.catalog.tasks]);assert.equal(f.catalog.scan.running,false);assert.match(f.catalog.scan.error,/保存失败/);f.catalog.save=save;
+ }finally{release?.();await f.close();}
+});
