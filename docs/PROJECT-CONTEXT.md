@@ -6,7 +6,7 @@
 
 验证：92/92 项测试通过（联网站点测试使用系统代理；首次未设代理时该项失败，设置后复验通过）、TypeScript strict、插件打包及 Vite 构建通过，0.7.1 NSIS 安装包、blockmap、latest.yml 已构建。4 项新增配置测试覆盖 BOM、损坏保留、映射规范化、重启/重新添加复用 ID、重新映射固定地址、权限/越界及失败回滚。实际 Electron 40.10.6 的 Node 模式 Worker 加载最终 app.asar，使用隔离配置对真实 N 盘进行只读目录访问，验证 BOM、规范路径、授权 ID、重启、停用和越界；结果文件已落盘。GUI 模式测试进程遇到临时目录 EPERM；用户要求先发布，完整 Windows 安装/覆盖升级/卸载、GUI 与自动更新重启仍待验收，不宣称这些实机检查通过。用户配置备份与临时路径不提交仓库。
 
-发布状态：准备正式发布 v0.7.1，沿用 v0.7.0 的全部插件附件与兼容索引，逐项核对摘要。
+发布状态：已正式发布 [v0.7.1](https://github.com/LSeaPDynasty/workbench/releases/tag/v0.7.1)，源码修复提交 `2f71a1c` 已推送 main。安装包、blockmap、latest.yml，以及从 v0.7.0 保留的 24 个插件/兼容索引附件，共 27 项已上传并逐项核对 GitHub SHA-256 和大小；latest.yml 的 SHA-512 与安装包一致。安装包 SHA-256 为 `866ddab9a7428265246f7ad06921ebfa3c3ceae649d141e2178af0c774d5a2f2`。最新正式 Release 接口已返回 v0.7.1，影音库继续为 1.5.1。用户已明确授权本体一并发布；上述 Windows 完整实机验收待办仍保留。
 
 ## 站点源插件 park-sources（1.0.2，2026-12-12）
 
