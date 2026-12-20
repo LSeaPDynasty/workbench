@@ -1,5 +1,13 @@
 # 项目上下文与交接入口
 
+## 主体 0.7.1：文件夹配置兼容修复（2026-12-20）
+
+修复带 BOM 的 folders-v1.json 读取失败；旧映射盘路径仅在与盘符真实共享地址及相对目录完全一致时持久化为规范 UNC 路径，保留目录 ID/owner/name/enabled。迁移按需发生，不在启动时遍历 NAS；重新添加复用原授权；写入失败恢复旧内存值。跨 owner、目录联接重定向、目录越界、停用撤销及映射后重新映射的固定授权均有回归覆盖。修复在宿主文件服务，需升级主体；不增加插件权限、API 或媒体索引迁移，影音库保持 1.5.1。
+
+验证：92/92 项测试通过（联网站点测试使用系统代理；首次未设代理时该项失败，设置后复验通过）、TypeScript strict、插件打包及 Vite 构建通过，0.7.1 NSIS 安装包、blockmap、latest.yml 已构建。4 项新增配置测试覆盖 BOM、损坏保留、映射规范化、重启/重新添加复用 ID、重新映射固定地址、权限/越界及失败回滚。实际 Electron 40.10.6 的 Node 模式 Worker 加载最终 app.asar，使用隔离配置对真实 N 盘进行只读目录访问，验证 BOM、规范路径、授权 ID、重启、停用和越界；结果文件已落盘。GUI 模式测试进程遇到临时目录 EPERM；用户要求先发布，完整 Windows 安装/覆盖升级/卸载、GUI 与自动更新重启仍待验收，不宣称这些实机检查通过。用户配置备份与临时路径不提交仓库。
+
+发布状态：准备正式发布 v0.7.1，沿用 v0.7.0 的全部插件附件与兼容索引，逐项核对摘要。
+
 ## 站点源插件 park-sources（1.0.2，2026-12-12）
 
 把 Hentai-Park 的 102 个站点源脚本（`assets/sources/*.js` + `assets/runtime/park_runtime.js`，AGPL-3.0）移植为本地插件 `plugins/park-sources`。技术路线：Node 内置 `vm` 跑原版运行时与源脚本（不引入 QuickJS/WASM），自写 `lib/dom.cjs` 满足源脚本的 DOM 子集，`lib/net.cjs` 复刻官方 Node 宿主的域名白名单、公网地址校验与 20 跳重定向，并新增 CONNECT 代理（订阅 `context.host('network.proxy')`）。插件包 2.57 MB / 16 文件 / 2.47 MiB 资源，未超 6 MB、5 MiB、100 文件上限；102 个源合并为单个 `sources/bundle.json`。
@@ -139,7 +147,7 @@ PLUGIN-RUNTIME-V1 补齐字段限制、权限、错误实际形态、内嵌生�
 
 - 仓库：`https://github.com/LSeaPDynasty/workbench`，当前开发目录 `D:\project\modular-workbench`。默认分支为 `main`；不要把本机路径当作其他环境的固定路径。
 - Windows 桌面、本地优先、插件扩展；界面与说明默认简体中文。不得自行加入模型调用、云端依赖或遥测。
-- Electron + React + TypeScript + Vite，pnpm workspace。宿主已发布版本当前为 `0.5.7`。
+- Electron + React + TypeScript + Vite，pnpm workspace。宿主发布版本当前为 `0.7.1`。
 - 新功能优先组合现有 SDK 并独立发布插件。只有新增宿主能力或权限才考虑升级主体，并同步协议与兼容性说明。
 - 初始用户内容为空，不创建示例笔记或任务，不清除已有数据，不记录正文、查询结果、密码或令牌。
 - 不提交依赖目录、构建产物、真实用户数据或凭据。插件卸载默认保留数据，删除数据必须是独立操作。
@@ -167,7 +175,7 @@ PLUGIN-RUNTIME-V1 补齐字段限制、权限、错误实际形态、内嵌生�
 ## 当前插件与本次改动
 
 - Git `2.0.0`：`plugins/git/`，Git、GitHub 登录和账号仓库业务均由插件后台承担。
-- 影音库 `1.3.0`：`plugins/media/`，歌单、资料、SHA-256 索引与局域网播放，见 [影音库说明](MEDIA-PLUGIN.md)。
+- 影音库 `1.5.1`：`plugins/media/`，歌单、资料、SHA-256 索引与局域网播放，见 [影音库说明](MEDIA-PLUGIN.md)。
 - 数据库 `1.0.0`：`plugins/database/`，插件 ID `database-workbench`。2026-11-14 已将独立包上传至正式 Release `v0.5.1`，附件显示名为“数据库”，通过主体“插件 → 在线获取”安装。使用现有后台能力，不升级主体。见 [数据库说明](DATABASE-PLUGIN.md)。
 - 数据库支持 MySQL 指定数据库连接、表/视图列表、100 行分页、字段结构和单条 SQL；Redis 支持 SCAN、常见类型预览、字符串新建/编辑、有效期和键删除。
 - 数据库连接元数据采用 `connections-v1.json`，临时文件写入后原子替换；损坏或未知版本保留原文件并拒绝加载。密码只用于会话，不写配置。
